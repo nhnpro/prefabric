@@ -3100,5 +3100,7 @@
   "Replace with CompareTag(...)": "Replace with CompareTag(...)",
   "Extract Shader.PropertyToID field": "Extract Shader.PropertyToID field",
   "Extract Animator.StringToHash field": "Extract Animator.StringToHash field",
-  "Cache Camera.main in Awake()": "Cache Camera.main in Awake()"
+  "Cache Camera.main in Awake()": "Cache Camera.main in Awake()",
+  "UXML asset '{target}' not found in project": "UXML asset '{target}' not found in project",
+  "USS class '.{className}' not found in linked stylesheets": "USS class '.{className}' not found in linked stylesheets"
 }

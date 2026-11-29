@@ -28,6 +28,7 @@ import { unityRename } from "./rename";
 import { clearUnityYaml, unityYamlBanner, unityYamlLock } from "./unityYaml";
 import { shaderSupport } from "./shader";
 import { ussSupport } from "./uss";
+import { uxmlSupport } from "./uxml";
 import { loadMessageData } from "./messages";
 import { trackUnityLink, UnityLinkItem } from "./link";
 import { playActions, trackPlayControls, UnityPlayControls } from "./playControls";
@@ -63,11 +64,13 @@ export function activate() {
           ? assemblyDefinitionSupport(ctx.path)
           : ctx.language === "css" && !ctx.virtual
             ? ussSupport(ctx.path)
-            : (ctx.language === "shaderlab" || ctx.language === "hlsl") && !ctx.virtual
-              ? shaderSupport(ctx.path)
-              : ctx.language === "yaml" && !ctx.virtual
-                ? [unityYamlLock(ctx.path), isSceneOrPrefab(ctx.path) ? showYamlOnNavigation(ctx.path) : []]
-                : [],
+            : ctx.language === "xml" && !ctx.virtual
+              ? uxmlSupport(ctx.path)
+              : (ctx.language === "shaderlab" || ctx.language === "hlsl") && !ctx.virtual
+                ? shaderSupport(ctx.path)
+                : ctx.language === "yaml" && !ctx.virtual
+                  ? [unityYamlLock(ctx.path), isSceneOrPrefab(ctx.path) ? showYamlOnNavigation(ctx.path) : []]
+                  : [],
   });
   const unregisterBanner = registerEditorBanner(unityYamlBanner);
   const unregisterSearch = trackUnitySearchCategory();
