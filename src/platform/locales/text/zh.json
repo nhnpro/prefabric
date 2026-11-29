@@ -9438,5 +9438,10 @@
   "HLSL Include": "HLSL 包含文件",
   "Unity Assembly Definition": "Unity 程序集定义",
   "Assembly Definition": "程序集定义",
-  "Assembly Definition Reference": "程序集定义引用"
+  "Assembly Definition Reference": "程序集定义引用",
+  "Apply Unity Quick Fix": "应用 Unity 快速修复",
+  "Replace with CompareTag(...)": "替换为 CompareTag(...)",
+  "Extract Shader.PropertyToID field": "提取 Shader.PropertyToID 字段",
+  "Extract Animator.StringToHash field": "提取 Animator.StringToHash 字段",
+  "Cache Camera.main in Awake()": "在 Awake() 中缓存 Camera.main"
 }

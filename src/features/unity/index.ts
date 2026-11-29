@@ -34,7 +34,8 @@ import { playActions, trackPlayControls, UnityPlayControls } from "./playControl
 import { appendEntries, clearConsole } from "./console/store";
 import { showInUnityAction, showInUnityMenus } from "./showInUnity";
 import { openUnityDocsAction, openUnityDocsMenus } from "./docs";
-import { unityPerformanceExtension } from "./performance";
+import { issuesInView, unityPerformanceExtension } from "./performance";
+import { unityQuickFixAction, unityQuickFixMenus } from "./quickFixes";
 
 const deps = unityDeps(async () => {
   const unity = useProject.getState().project?.unity;
@@ -55,7 +56,7 @@ export function activate() {
               ...(useProject.getState().project?.unity ? [{ openideaCompletion: literalCompletion }] : []),
             ]),
             eventFunctionGutter(ctx.path, deps),
-            useProject.getState().project?.unity ? unityPerformanceExtension(ctx.path, deps) : [],
+            useProject.getState().project?.unity ? unityPerformanceExtension(ctx.path, deps, ctx.doc) : [],
             useProject.getState().project?.unity ? unityLenses(ctx.doc) : [],
           ]
         : ctx.language === "json" && !ctx.virtual
@@ -76,9 +77,11 @@ export function activate() {
     ...playActions(),
     showInUnityAction(),
     openUnityDocsAction(deps),
+    unityQuickFixAction(issuesInView),
   ]);
   const unregisterShowMenus = showInUnityMenus();
   const unregisterDocsMenus = openUnityDocsMenus();
+  const unregisterQuickFixMenus = unityQuickFixMenus(issuesInView);
   const unregisterLink = registerStatusItem({
     id: "unity.link",
     title: "Unity Editor",
@@ -116,6 +119,7 @@ export function activate() {
     clearHierarchyModes();
   });
   return () => {
+    unregisterQuickFixMenus();
     unregisterDocsMenus();
     unregisterShowMenus();
     offProject();
