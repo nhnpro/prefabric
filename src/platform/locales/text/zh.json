@@ -9423,5 +9423,20 @@
   "Allocates a WaitForSeconds instance; cache and reuse it.": "会分配 WaitForSeconds 实例；请缓存并复用它。",
   "Heap allocation in frequently called code; reuse a preallocated collection or buffer.": "高频调用代码中的堆内存分配；请复用预分配的集合或缓冲区。",
   "LINQ allocates enumerators and closures in frequently called code; prefer a for loop.": "LINQ 在高频调用代码中会分配枚举器和闭包；请优先使用 for 循环。",
-  "String formatting allocates on the managed heap in frequently called code.": "字符串格式化在高频调用代码中会分配托管堆内存。"
+  "String formatting allocates on the managed heap in frequently called code.": "字符串格式化在高频调用代码中会分配托管堆内存。",
+  "Unity Script": "Unity 脚本",
+  "MonoBehaviour": "MonoBehaviour",
+  "ScriptableObject": "ScriptableObject",
+  "Custom Editor": "自定义编辑器",
+  "Editor Window": "编辑器窗口",
+  "EditMode Test": "EditMode 测试",
+  "PlayMode Test": "PlayMode 测试",
+  "Unity Shader": "Unity 着色器",
+  "URP Unlit Shader": "URP 无光照着色器",
+  "Built-in Unlit Shader": "内置无光照着色器",
+  "Compute Shader": "计算着色器",
+  "HLSL Include": "HLSL 包含文件",
+  "Unity Assembly Definition": "Unity 程序集定义",
+  "Assembly Definition": "程序集定义",
+  "Assembly Definition Reference": "程序集定义引用"
 }

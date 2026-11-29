@@ -1828,6 +1828,11 @@ export const commands = {
 	/**  The properties changed on both sides (`<fileID>.<Type>.<property>`), when `merged` is `None`. */
 	conflicts: string[],
 } | null, IdeError>(__TAURI_INVOKE("unity_merge_asset", { path })),
+	/**
+	 *  Unity project string symbols (tags, layers, sorting layers, build scenes, input axes,
+	 *  Animator parameters, and ShaderLab properties) for C# string-literal completion.
+	 */
+	unityProjectSymbols: () => typedError<UnityProjectSymbols, IdeError>(__TAURI_INVOKE("unity_project_symbols")),
 	/**  Search Everywhere's Unity tab: GameObjects, prefab instances and assets matching `query`. */
 	unitySearch: (query: string, limit: number) => typedError<UnitySearch, IdeError>(__TAURI_INVOKE("unity_search", { query, limit })),
 	/**
@@ -4380,6 +4385,8 @@ export type CoverageReportSpec =
 { kind: "simpleCov"; path: IpcPath; base: IpcPath } | 
 /**  Every JaCoCo XML report (Maven `target/site/jacoco`, Gradle `build/reports/jacoco`) under `dir`. */
 { kind: "jacoco"; dir: IpcPath } | 
+/**  Every Cobertura XML report (`dotnet test --collect:"XPlat Code Coverage"`) under `dir`. */
+{ kind: "cobertura"; runner: string; dir: IpcPath; base: IpcPath } | 
 /**  The tool's raw data is exported to lcov by `argv` first (coverage.py: `… -m coverage lcov -o <lcov>`). */
 { kind: "exported"; runner: string; argv: string[]; cwd: IpcPath; env: { [key in string]: string }; lcov: IpcPath };
 
@@ -10419,7 +10426,9 @@ export type ProfileSpec =
  */
 { kind: "folded"; profiler: string; dir: IpcPath; ext: string; base: IpcPath; jvmRoot: IpcPath | null; mode: ProfileMode } | 
 /**  `perf script -i <data>` output. */
-{ kind: "perf"; perf: string; data: IpcPath; cwd: IpcPath; env: { [key in string]: string } };
+{ kind: "perf"; perf: string; data: IpcPath; cwd: IpcPath; env: { [key in string]: string } } | 
+/**  Speedscope JSON files (`*.speedscope.json` / `*.json`) written by `dotnet-trace`. */
+{ kind: "speedscope"; profiler: string; dir: IpcPath; base: IpcPath };
 
 /**  A command line that installs a missing profiler. */
 export type ProfilerInstall = {
@@ -12812,6 +12821,16 @@ export type UnityProjectInfo = {
 	projects: string[],
 	/**  Prefabric's Unity package in this project. */
 	package?: UnityPackageStatus | null,
+};
+
+export type UnityProjectSymbols = {
+	tags: string[],
+	layers: string[],
+	sortingLayers: string[],
+	scenes: string[],
+	inputAxes: string[],
+	animatorParams: string[],
+	shaderProperties: string[],
 };
 
 export type UnitySearch = {
