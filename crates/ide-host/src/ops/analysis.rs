@@ -36,8 +36,11 @@ fn files_in_scope(project: &Project, scope: &SearchScope, cancel: &CancellationT
 /// Current text of a file (the unsaved buffer when open) and its language.
 fn load(project: &Project, languages: &LanguageRegistry, path: &Path) -> Option<(LanguageId, String)> {
     if let Some(doc) = project.documents.by_path(path) {
-        let snap = project.documents.text_snapshot(doc).ok()?;
-        return (!snap.large).then_some((snap.language, snap.text));
+        let snap = project.documents.text_snapshot_if_small(doc).ok()??;
+        return Some((snap.language, snap.text));
+    }
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > ide_vfs::LARGE_FILE_THRESHOLD) {
+        return None;
     }
     let loaded = project.documents.load_file(path).ok()?;
     if loaded.binary || loaded.large || loaded.too_large {

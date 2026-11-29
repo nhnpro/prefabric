@@ -222,18 +222,7 @@ pub fn load_text_bounded(path: &Path, fallback: Option<&str>, max_bytes: usize) 
 /// Like [`load_text`], but text that is neither valid UTF-8 nor marked by a BOM
 /// is decoded as `fallback` (the configured project encoding) instead of guessed.
 pub fn load_text_with_fallback(path: &Path, fallback: Option<&str>) -> IdeResult<LoadedText> {
-    let loaded = encoding::load_text(path)?;
-    match fallback {
-        Some(enc)
-            if !loaded.binary
-                && !loaded.has_bom
-                && loaded.encoding != "utf-8"
-                && !loaded.encoding.starts_with("utf-16") =>
-        {
-            encoding::load_text_as(path, enc).or(Ok(loaded))
-        }
-        _ => Ok(loaded),
-    }
+    encoding::load_text_with_fallback(path, fallback)
 }
 
 /// Like [`load_text`] but decodes with the given encoding instead of detecting it.
@@ -369,17 +358,7 @@ impl FsBatch {
 
 /// Detect a revision's encoding with the same rules as files opened in the editor.
 pub fn detect_encoding(bytes: &[u8], fallback: Option<&str>) -> &'static encoding_rs::Encoding {
-    let (_, detected, has_bom, binary) = encoding::decode(bytes);
-    if !binary
-        && !has_bom
-        && detected != encoding_rs::UTF_8
-        && detected != encoding_rs::UTF_16LE
-        && detected != encoding_rs::UTF_16BE
-    {
-        fallback.and_then(|label| encoding_rs::Encoding::for_label(label.trim().as_bytes())).unwrap_or(detected)
-    } else {
-        detected
-    }
+    encoding::detect_encoding(bytes, fallback)
 }
 
 /// Decodes file bytes with the same rules as files opened in the editor: BOM,

@@ -149,7 +149,7 @@ pub(crate) fn blame(
     let line_count = text.split_inclusive('\n').count();
     let tracked_in_head = {
         let repo = r.gix()?;
-        crate::repo::blob_at(&repo, &rel, revision)?.is_some()
+        crate::repo::has_blob_at(&repo, &rel, revision)?
     };
     if !tracked_in_head {
         return Ok(uncommitted_lines(line_count));

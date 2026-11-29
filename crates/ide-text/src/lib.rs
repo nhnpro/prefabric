@@ -164,20 +164,28 @@ fn utf16_len(text: &str) -> u32 {
 
 /// Converts `\r\n` and lone `\r` to `\n`. Borrows when there is nothing to do.
 pub fn normalize_line_endings(text: &str) -> Cow<'_, str> {
-    if !text.contains('\r') {
+    let Some(first_cr) = text.find('\r') else {
         return Cow::Borrowed(text);
-    }
+    };
     let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\r' {
-            if chars.peek() == Some(&'\n') {
-                chars.next();
-            }
-            out.push('\n');
-        } else {
-            out.push(c);
+    let bytes = text.as_bytes();
+    let mut start = 0;
+    let mut i = first_cr;
+    while i < bytes.len() {
+        out.push_str(&text[start..i]);
+        out.push('\n');
+        i += 1;
+        if i < bytes.len() && bytes[i] == b'\n' {
+            i += 1;
         }
+        start = i;
+        match text[start..].find('\r') {
+            Some(rel) => i = start + rel,
+            None => break,
+        }
+    }
+    if start < bytes.len() {
+        out.push_str(&text[start..]);
     }
     Cow::Owned(out)
 }
@@ -232,8 +240,45 @@ impl Document {
         Self { rope, version: 0, line_ending }
     }
 
+    /// Builds a document from text already known to contain no `\r` bytes.
+    pub fn from_lf(text: &str) -> Self {
+        Self { rope: ropey::Rope::from_str(text), version: 0, line_ending: LineEnding::Lf }
+    }
+
     pub fn version(&self) -> u32 {
         self.version
+    }
+
+    pub fn len_bytes(&self) -> usize {
+        self.rope.len_bytes()
+    }
+
+    /// Returns up to `max_bytes` of the first line (without trailing `\n`), without
+    /// copying the entire rope.
+    pub fn first_line_prefix(&self, max_bytes: usize) -> String {
+        if self.rope.len_bytes() == 0 || max_bytes == 0 {
+            return String::new();
+        }
+        let line = self.rope.line(0);
+        let mut out = String::with_capacity(line.len_bytes().min(max_bytes));
+        for chunk in line.chunks() {
+            let chunk = chunk.strip_suffix('\n').unwrap_or(chunk);
+            let remaining = max_bytes.saturating_sub(out.len());
+            if remaining == 0 {
+                break;
+            }
+            if chunk.len() <= remaining {
+                out.push_str(chunk);
+            } else {
+                let mut end = remaining;
+                while end > 0 && !chunk.is_char_boundary(end) {
+                    end -= 1;
+                }
+                out.push_str(&chunk[..end]);
+                break;
+            }
+        }
+        out
     }
 
     pub fn line_ending(&self) -> LineEnding {

@@ -136,16 +136,78 @@ pub(crate) fn looks_binary(head: &[u8]) -> bool {
     Encoding::for_bom(sample).is_none() && sample.contains(&0) && sniff_utf16(sample).is_none()
 }
 
-/// Decodes file bytes: `(text, encoding, has_bom, binary)`. Valid UTF-8 is
-/// taken over without copying.
+/// Maximum bytes fed into `chardetng` for statistical charset detection.
+const CHARDET_SAMPLE_LEN: usize = 64 * 1024;
+
+/// Runs statistical charset detection on at most [`CHARDET_SAMPLE_LEN`] bytes.
+fn guess_encoding(bytes: &[u8]) -> &'static Encoding {
+    let sample = &bytes[..bytes.len().min(CHARDET_SAMPLE_LEN)];
+    let mut detector = chardetng::EncodingDetector::new();
+    detector.feed(sample, bytes.len() <= CHARDET_SAMPLE_LEN);
+    detector.guess(None, true)
+}
+
+fn parse_encoding_label(label: Option<&str>) -> Option<&'static Encoding> {
+    label.and_then(|l| Encoding::for_label(l.trim().as_bytes()))
+}
+
+/// Decodes bytes that are already known to have no BOM, no binary NULs in the
+/// head sample, and to be invalid UTF-8.
+fn decode_non_utf8(bytes: &[u8], fallback: Option<&'static Encoding>) -> (String, &'static Encoding) {
+    let enc = fallback.unwrap_or_else(|| guess_encoding(bytes));
+    let (text, _) = enc.decode_without_bom_handling(bytes);
+    (text.into_owned(), enc)
+}
+
+/// Detects the encoding of `bytes` using the same rules as editor loading,
+/// without allocating a decoded `String`.
+pub(crate) fn detect_encoding(bytes: &[u8], fallback: Option<&str>) -> &'static Encoding {
+    if let Some((enc, _)) = Encoding::for_bom(bytes) {
+        return enc;
+    }
+    let sample = &bytes[..bytes.len().min(SNIFF_LEN)];
+    if sample.contains(&0) {
+        return sniff_utf16(sample).unwrap_or(UTF_8);
+    }
+    if std::str::from_utf8(bytes).is_ok() {
+        return UTF_8;
+    }
+    parse_encoding_label(fallback).unwrap_or_else(|| guess_encoding(bytes))
+}
+
+#[cfg(test)]
 pub(crate) fn decode_owned(bytes: Vec<u8>) -> (String, &'static Encoding, bool, bool) {
-    if Encoding::for_bom(&bytes).is_none() && !bytes[..bytes.len().min(SNIFF_LEN)].contains(&0) {
-        match String::from_utf8(bytes) {
-            Ok(text) => return (text, UTF_8, false, false),
-            Err(e) => return decode(e.as_bytes()),
+    decode_owned_with_fallback(bytes, None)
+}
+
+/// Decodes file bytes: `(text, encoding, has_bom, binary)`. Valid UTF-8 is
+/// taken over without copying; non-UTF-8 uses `fallback` (if provided) or
+/// statistical detection without re-validating UTF-8.
+pub(crate) fn decode_owned_with_fallback(
+    bytes: Vec<u8>,
+    fallback: Option<&'static Encoding>,
+) -> (String, &'static Encoding, bool, bool) {
+    if let Some((enc, bom_len)) = Encoding::for_bom(&bytes) {
+        let (text, _) = enc.decode_without_bom_handling(&bytes[bom_len..]);
+        return (text.into_owned(), enc, true, false);
+    }
+    let sample = &bytes[..bytes.len().min(SNIFF_LEN)];
+    if sample.contains(&0) {
+        return match sniff_utf16(sample) {
+            Some(enc) => {
+                let (text, _) = enc.decode_without_bom_handling(&bytes);
+                (text.into_owned(), enc, false, false)
+            }
+            None => (String::new(), UTF_8, false, true),
+        };
+    }
+    match String::from_utf8(bytes) {
+        Ok(text) => (text, UTF_8, false, false),
+        Err(e) => {
+            let (text, enc) = decode_non_utf8(e.as_bytes(), fallback);
+            (text, enc, false, false)
         }
     }
-    decode(&bytes)
 }
 
 /// Decodes file bytes: `(text, encoding, has_bom, binary)`.
@@ -167,40 +229,40 @@ pub(crate) fn decode(bytes: &[u8]) -> (String, &'static Encoding, bool, bool) {
     if let Ok(text) = std::str::from_utf8(bytes) {
         return (text.to_owned(), UTF_8, false, false);
     }
-    let mut detector = chardetng::EncodingDetector::new();
-    detector.feed(bytes, true);
-    let enc = detector.guess(None, true);
-    let (text, _) = enc.decode_without_bom_handling(bytes);
-    (text.into_owned(), enc, false, false)
+    let (text, enc) = decode_non_utf8(bytes, None);
+    (text, enc, false, false)
 }
 
-/// Bytes of a file inside an archive (size-checked) and the archive's mtime.
-fn archive_bytes(path: &Path) -> IdeResult<Option<(Vec<u8>, f64)>> {
-    let Some((archive, entry)) = crate::split_archive_path(path) else { return Ok(None) };
-    let (size, _) = crate::archive::entry_size(&archive, &entry)?;
-    if size > MAX_OPEN_SIZE {
-        return Err(IdeError::invalid(format!(
-            "{} is too large to open ({} MiB)",
-            path.display(),
-            size / (1024 * 1024)
-        )));
-    }
-    crate::read_archive_entry(&archive, &entry).map(Some)
+enum RawFileRead {
+    Binary { len: u64, mtime_ms: f64 },
+    Bytes { bytes: Vec<u8>, mtime_ms: f64 },
 }
 
-pub(crate) fn load_text(path: &Path) -> IdeResult<LoadedText> {
-    if let Some((bytes, mtime_ms)) = archive_bytes(path)? {
-        let len = bytes.len() as u64;
-        let (text, enc, has_bom, binary) = decode_owned(bytes);
-        return Ok(LoadedText {
-            text,
-            encoding: encoding_label(enc),
-            has_bom,
-            binary,
-            large: len > LARGE_FILE_THRESHOLD,
-            too_large: len > READ_ONLY_THRESHOLD,
-            mtime_ms,
-        });
+/// Reads raw bytes once for text loading, enforcing [`MAX_OPEN_SIZE`]. When
+/// `sniff_binary` is true, inspects only the first [`SNIFF_LEN`] bytes first so
+/// large binary files never allocate their full contents.
+fn read_raw_file(path: &Path, sniff_binary: bool) -> IdeResult<RawFileRead> {
+    use std::io::Read;
+    if let Some((archive, entry)) = crate::split_archive_path(path) {
+        let (size, mtime) = crate::archive::entry_size(&archive, &entry)?;
+        if size > MAX_OPEN_SIZE {
+            return Err(IdeError::invalid(format!(
+                "{} is too large to open ({} MiB)",
+                path.display(),
+                size / (1024 * 1024)
+            )));
+        }
+        if sniff_binary {
+            let (head, _) = crate::archive::read_archive_entry_limited(&archive, &entry, SNIFF_LEN as u64)?;
+            if looks_binary(&head) {
+                return Ok(RawFileRead::Binary { len: size, mtime_ms: mtime });
+            }
+            if (head.len() as u64) == size && size <= SNIFF_LEN as u64 {
+                return Ok(RawFileRead::Bytes { bytes: head, mtime_ms: mtime });
+            }
+        }
+        let (bytes, mtime_ms) = crate::read_archive_entry(&archive, &entry)?;
+        return Ok(RawFileRead::Bytes { bytes, mtime_ms });
     }
     let meta = fs::metadata(path)?;
     if meta.is_dir() {
@@ -213,18 +275,68 @@ pub(crate) fn load_text(path: &Path) -> IdeResult<LoadedText> {
             meta.len() / (1024 * 1024)
         )));
     }
-    let bytes = fs::read(path)?;
-    let len = bytes.len() as u64;
-    let (text, enc, has_bom, binary) = decode_owned(bytes);
-    Ok(LoadedText {
-        text,
-        encoding: encoding_label(enc),
-        has_bom,
-        binary,
-        large: len > LARGE_FILE_THRESHOLD,
-        too_large: len > READ_ONLY_THRESHOLD,
-        mtime_ms: mtime_ms(&meta),
-    })
+    let file = fs::File::open(path)?;
+    let meta = file.metadata()?;
+    let mtime = mtime_ms(&meta);
+    let expected = meta.len();
+    if expected > MAX_OPEN_SIZE {
+        return Err(IdeError::invalid(format!(
+            "{} is too large to open ({} MiB)",
+            path.display(),
+            expected / (1024 * 1024)
+        )));
+    }
+    let mut head = Vec::with_capacity((expected as usize).min(SNIFF_LEN));
+    let mut limited = file.take(MAX_OPEN_SIZE + 1);
+    (&mut limited).take(SNIFF_LEN as u64).read_to_end(&mut head)?;
+    if sniff_binary && looks_binary(&head) {
+        return Ok(RawFileRead::Binary { len: expected.max(head.len() as u64), mtime_ms: mtime });
+    }
+    let mut bytes = head;
+    if (bytes.len() as u64) < expected {
+        bytes.reserve((expected as usize).saturating_sub(bytes.len()));
+    }
+    limited.read_to_end(&mut bytes)?;
+    if (bytes.len() as u64) > MAX_OPEN_SIZE {
+        return Err(IdeError::invalid(format!(
+            "{} is too large to open ({} MiB)",
+            path.display(),
+            bytes.len() as u64 / (1024 * 1024)
+        )));
+    }
+    Ok(RawFileRead::Bytes { bytes, mtime_ms: mtime })
+}
+
+pub(crate) fn load_text(path: &Path) -> IdeResult<LoadedText> {
+    load_text_with_fallback(path, None)
+}
+
+pub(crate) fn load_text_with_fallback(path: &Path, fallback: Option<&str>) -> IdeResult<LoadedText> {
+    let fallback_enc = parse_encoding_label(fallback);
+    match read_raw_file(path, true)? {
+        RawFileRead::Binary { len, mtime_ms } => Ok(LoadedText {
+            text: String::new(),
+            encoding: encoding_label(UTF_8),
+            has_bom: false,
+            binary: true,
+            large: len > LARGE_FILE_THRESHOLD,
+            too_large: len > READ_ONLY_THRESHOLD,
+            mtime_ms,
+        }),
+        RawFileRead::Bytes { bytes, mtime_ms } => {
+            let len = bytes.len() as u64;
+            let (text, enc, has_bom, binary) = decode_owned_with_fallback(bytes, fallback_enc);
+            Ok(LoadedText {
+                text,
+                encoding: encoding_label(enc),
+                has_bom,
+                binary,
+                large: len > LARGE_FILE_THRESHOLD,
+                too_large: len > READ_ONLY_THRESHOLD,
+                mtime_ms,
+            })
+        }
+    }
 }
 
 /// Bounded disk snapshots for background consumers that share editor decoding.
@@ -239,23 +351,14 @@ pub(crate) fn load_text_bounded(path: &Path, fallback: Option<&str>, max_bytes: 
     if !regular(&meta) {
         return Err(IdeError::invalid("document is too large or is not a regular file"));
     }
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity((meta.len() as usize).min(max_bytes));
     file.take(max_bytes.saturating_add(1) as u64).read_to_end(&mut bytes)?;
     if bytes.len() > max_bytes {
         return Err(IdeError::invalid("document is too large"));
     }
     let len = bytes.len() as u64;
-    let (mut text, mut enc, has_bom, binary) = decode(&bytes);
-    if !binary
-        && !has_bom
-        && enc != UTF_8
-        && enc != UTF_16LE
-        && enc != UTF_16BE
-        && let Some(fallback) = fallback.and_then(|label| Encoding::for_label(label.trim().as_bytes()))
-    {
-        text = fallback.decode_without_bom_handling(&bytes).0.into_owned();
-        enc = fallback;
-    }
+    let fallback_enc = parse_encoding_label(fallback);
+    let (text, enc, has_bom, binary) = decode_owned_with_fallback(bytes, fallback_enc);
     if text.len() > max_bytes {
         return Err(IdeError::invalid("decoded document is too large"));
     }
@@ -275,21 +378,31 @@ pub(crate) fn load_text_bounded(path: &Path, fallback: Option<&str>, max_bytes: 
 pub(crate) fn load_text_as(path: &Path, encoding: &str) -> IdeResult<LoadedText> {
     let enc = Encoding::for_label(encoding.trim().as_bytes())
         .ok_or_else(|| IdeError::invalid(format!("unknown encoding {encoding:?}")))?;
-    let mut loaded = load_text(path)?;
-    let bytes = match archive_bytes(path)? {
-        Some((bytes, _)) => bytes,
-        None => fs::read(path)?,
+    let RawFileRead::Bytes { bytes, mtime_ms } = read_raw_file(path, false)? else {
+        unreachable!("sniff_binary = false never returns Binary");
     };
+    let len = bytes.len() as u64;
     let (body, has_bom) = match Encoding::for_bom(&bytes) {
-        Some((bom_enc, len)) if bom_enc == enc => (&bytes[len..], true),
+        Some((bom_enc, bom_len)) if bom_enc == enc => (&bytes[bom_len..], true),
         _ => (&bytes[..], false),
     };
-    let (text, _) = enc.decode_without_bom_handling(body);
-    loaded.text = text.into_owned();
-    loaded.encoding = encoding_label(enc);
-    loaded.has_bom = has_bom;
-    loaded.binary = false;
-    Ok(loaded)
+    let text = if enc == UTF_8 && !has_bom {
+        match String::from_utf8(bytes) {
+            Ok(s) => s,
+            Err(e) => UTF_8.decode_without_bom_handling(e.as_bytes()).0.into_owned(),
+        }
+    } else {
+        enc.decode_without_bom_handling(body).0.into_owned()
+    };
+    Ok(LoadedText {
+        text,
+        encoding: encoding_label(enc),
+        has_bom,
+        binary: false,
+        large: len > LARGE_FILE_THRESHOLD,
+        too_large: len > READ_ONLY_THRESHOLD,
+        mtime_ms,
+    })
 }
 
 /// Encodes `text` to bytes in `encoding` (a WHATWG label). Fails rather than

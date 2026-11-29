@@ -368,7 +368,17 @@ pub async fn vcs_branch_info(host: &Host, window: &str, repo: Option<PathBuf>) -
 pub async fn vcs_line_hunks(host: &Host, window: &str, path: PathBuf) -> IdeResult<Vec<LineHunk>> {
     let project = host.project(window)?;
     blocking(move || {
-        let text = project.text_of(&path)?;
+        let max_bytes = ide_vfs::LARGE_FILE_THRESHOLD as usize;
+        let text = match project.documents.text_of_within(&path, max_bytes) {
+            Some(Some(t)) => t,
+            Some(None) => return Ok(Vec::new()),
+            None => {
+                if std::fs::metadata(&path).is_ok_and(|m| m.len() > ide_vfs::LARGE_FILE_THRESHOLD) {
+                    return Ok(Vec::new());
+                }
+                project.text_of(&path)?
+            }
+        };
         project.with_backend_of(&path, |r| r.line_hunks(&path, &text, false, project.vcs_encoding(&path, None)?))
     })
     .await
@@ -425,7 +435,23 @@ pub async fn vcs_blame(
     let project = host.project(window)?;
     // An explicit text wins (merge view annotates its side panes, not the worktree).
     blocking(move || {
-        let text = text.or_else(|| project.documents.text_of(&path));
+        let max_bytes = ide_vfs::LARGE_FILE_THRESHOLD as usize;
+        if text.as_ref().is_some_and(|t| t.len() > max_bytes) {
+            return Ok(Vec::new());
+        }
+        let text = match text {
+            Some(t) => Some(t),
+            None => match project.documents.text_of_within(&path, max_bytes) {
+                Some(Some(t)) => Some(t),
+                Some(None) => return Ok(Vec::new()),
+                None => {
+                    if std::fs::metadata(&path).is_ok_and(|m| m.len() > ide_vfs::LARGE_FILE_THRESHOLD) {
+                        return Ok(Vec::new());
+                    }
+                    None
+                }
+            },
+        };
         project.with_backend_of(&path, |r| {
             r.blame(&path, text.as_deref(), revision.as_deref(), project.vcs_encoding(&path, revision.as_deref())?)
         })

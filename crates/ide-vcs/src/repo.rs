@@ -339,6 +339,31 @@ pub(crate) fn blob_at(repo: &gix::Repository, rel: &str, rev: &str) -> IdeResult
     blob_data(repo, entry.oid().to_owned()).map(Some)
 }
 
+/// Whether `rel` exists as a blob or symlink at `rev`, without loading its contents.
+pub(crate) fn has_blob_at(repo: &gix::Repository, rel: &str, rev: &str) -> IdeResult<bool> {
+    if let Some(stage_str) = rev.strip_prefix(':') {
+        let stage = match stage_str {
+            "" | "0" => gix::index::entry::Stage::Unconflicted,
+            "1" => gix::index::entry::Stage::Base,
+            "2" => gix::index::entry::Stage::Ours,
+            "3" => gix::index::entry::Stage::Theirs,
+            other => return Err(IdeError::invalid(format!("invalid index stage :{other}"))),
+        };
+        let index = repo.index_or_empty().map_err(gx)?;
+        let Some(entry) = index.entry_by_path_and_stage(BStr::new(rel.as_bytes()), stage) else {
+            return Ok(false);
+        };
+        return Ok(!entry.mode.is_submodule());
+    }
+    let Some(tree) = tree_of(repo, rev)? else {
+        return Ok(false);
+    };
+    let Some(entry) = tree.lookup_entry_by_path(Path::new(rel)).map_err(gx)? else {
+        return Ok(false);
+    };
+    Ok(entry.mode().is_blob_or_symlink())
+}
+
 /// A blob's bytes. Partial clones (`--filter=blob:none`) lack blobs until git
 /// fetches them on demand, which gix doesn't do, so a missing one is read
 /// through the git CLI.

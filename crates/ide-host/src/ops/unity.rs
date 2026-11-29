@@ -221,8 +221,10 @@ pub async fn unity_asset_usages(
     let project = host.project(window)?;
     let Some(index) = project.unity.clone() else { return Ok(None) };
     blocking(move || {
-        let snap = project.documents.text_snapshot(doc)?;
-        if snap.large || snap.language.as_str() != "csharp" {
+        let Some(snap) = project.documents.text_snapshot_if_small(doc)? else {
+            return Ok(None);
+        };
+        if snap.language.as_str() != "csharp" {
             return Ok(None);
         }
         let (path, _) = project.documents.identity(doc)?;
@@ -240,8 +242,10 @@ pub async fn unity_lenses(host: &Host, window: &str, doc: DocId) -> IdeResult<Ve
     let project = host.project(window)?;
     let Some(index) = project.unity.clone() else { return Ok(Vec::new()) };
     blocking(move || {
-        let snap = project.documents.text_snapshot(doc)?;
-        if snap.large || snap.language.as_str() != "csharp" {
+        let Some(snap) = project.documents.text_snapshot_if_small(doc)? else {
+            return Ok(Vec::new());
+        };
+        if snap.language.as_str() != "csharp" {
             return Ok(Vec::new());
         }
         let (path, _) = project.documents.identity(doc)?;

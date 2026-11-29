@@ -48,11 +48,10 @@ pub async fn spell_check(
     let syntax = host.syntax();
     let cancel = host.begin_request(request);
     let result = blocking(move || {
-        let path = project.documents.snapshot(doc)?.path.0.clone();
-        let snap = project.documents.text_snapshot(doc)?;
-        if snap.large {
+        let (path, _) = project.documents.identity(doc)?;
+        let Some(snap) = project.documents.text_snapshot_if_small(doc)? else {
             return Ok((path, Vec::new()));
-        }
+        };
         let regions = if PROSE.contains(&snap.language.as_str()) {
             ide_spell::prose_regions(&snap.text)
         } else {

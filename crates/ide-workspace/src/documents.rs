@@ -239,9 +239,9 @@ impl Documents {
     pub fn language_of(&self, path: &Path, first_line: Option<&str>) -> DocumentLanguage {
         let current = match first_line {
             Some(_) => None,
-            None => self.text_of(path).or_else(|| first_line_on_disk(path)),
+            None => self.first_line_of(path).or_else(|| first_line_on_disk(path)),
         };
-        let first_line = first_line.or(current.as_deref()).and_then(|l| l.lines().next());
+        let first_line = first_line.or(current.as_deref()).and_then(first_line_prefix);
         let language = (self.detect_language)(path, first_line);
         let ui_mode = (self.detect_ui_mode)(path, &language);
         DocumentLanguage { language, ui_mode }
@@ -402,13 +402,18 @@ impl Documents {
 
     /// Opens (or re-references) the document at `path`.
     pub fn open(&self, path: &Path) -> IdeResult<DocumentInfo> {
-        let _operation = self.operations.lock();
-        if let Some(info) = self.reopen(path) {
-            return Ok(info);
+        {
+            let _operation = self.operations.lock();
+            if let Some(info) = self.reopen(path) {
+                return Ok(info);
+            }
         }
+        // Perform disk I/O, decoding, EditorConfig resolution and rope construction
+        // outside `self.operations` so opening a large file does not stall edits or
+        // saves on other open documents.
         let defaults = self.file_defaults();
         let loaded = Self::load_with_defaults(path, &defaults)?;
-        let language = (self.detect_language)(path, loaded.text.lines().next());
+        let language = (self.detect_language)(path, first_line_prefix(&loaded.text));
         let ui_mode = (self.detect_ui_mode)(path, &language);
         // Archive entries (`<jar>!/<entry>`) are read-only and kept from language
         // servers and Local History, which only know real files.
@@ -422,7 +427,8 @@ impl Documents {
         } else {
             self.editorconfig.resolve(&absolute(path))
         };
-        let mut doc = Document::new(&loaded.text);
+        let has_cr = loaded.text.contains('\r');
+        let mut doc = if has_cr { Document::new(&loaded.text) } else { Document::from_lf(&loaded.text) };
         let (mut encoding, mut has_bom) = (loaded.encoding, loaded.has_bom);
         // An empty file has nothing to detect: Code Style / File Encodings defaults apply.
         if empty_file && !loaded.binary {
@@ -441,7 +447,8 @@ impl Documents {
         }
         // The loaded text doubles as the IPC copy when normalization had nothing
         // to do, so a huge file is held at most twice (rope + response).
-        let ipc_text = (!loaded.text.contains('\r')).then_some(loaded.text);
+        let ipc_text = (!has_cr).then_some(loaded.text);
+        let disk_len_val = meta.as_ref().map_or(0, |m| m.len());
         let state = DocState {
             path: path.to_path_buf(),
             doc,
@@ -459,11 +466,12 @@ impl Documents {
             can_reload_encoding: true,
             encoding_chosen: false,
             disk_mtime: loaded.mtime_ms,
-            disk_len: disk_len(path),
+            disk_len: disk_len_val,
             disk_conflict: false,
             closed: false,
             uri: None,
         };
+        let _operation = self.operations.lock();
         let slot: Slot = Arc::new(Mutex::new(state));
         let st = slot.lock();
         let id = {
@@ -675,8 +683,18 @@ impl Documents {
         }
     }
 
-    fn notify_changed(&self, doc: DocId, st: &DocState, applied: &[AppliedChange], edits: &[ByteEdit]) {
+    fn notify_changed(&self, doc: DocId, st: &mut DocState, applied: &[AppliedChange], edits: &[ByteEdit]) {
         if !st.observed {
+            return;
+        }
+        if !st.large && st.doc.len_bytes() as u64 > ide_vfs::LARGE_FILE_THRESHOLD {
+            st.large = true;
+            for o in self.observers() {
+                o.closed(doc, &st.path);
+            }
+            return;
+        }
+        if st.large {
             return;
         }
         let full_text = || st.doc.text();
@@ -774,7 +792,7 @@ impl Documents {
         })
     }
 
-    fn patched(&self, doc: DocId, st: &DocState, patch: DocumentPatch<'_>) {
+    fn patched(&self, doc: DocId, st: &mut DocState, patch: DocumentPatch<'_>) {
         self.notify_changed(doc, st, patch.applied, patch.edits);
         self.sink.emit(IdeEvent::DocPatched {
             doc,
@@ -848,9 +866,15 @@ impl Documents {
             st.disk_conflict = false;
             self.set_dirty(doc, st, false);
             if st.observed {
-                let text = st.doc.text();
+                let normalized;
+                let saved_text = if st.doc.line_ending() == LineEnding::Lf || st.large {
+                    &text
+                } else {
+                    normalized = st.doc.text();
+                    &normalized
+                };
                 for o in self.observers() {
-                    o.saved(doc, &st.path, &text);
+                    o.saved(doc, &st.path, saved_text);
                 }
             }
             Ok(())
@@ -914,9 +938,8 @@ impl Documents {
             let old_path = std::mem::replace(&mut st.path, target.clone());
             st.uri = None;
             let defaults = self.file_defaults();
-            let first_line = st.doc.text();
-            let first_line = first_line.lines().next();
-            let language = (self.detect_language)(&st.path, first_line);
+            let first_line = st.doc.first_line_prefix(FIRST_LINE_LIMIT);
+            let language = (self.detect_language)(&st.path, (!first_line.is_empty()).then_some(first_line.as_str()));
             let ui_mode = (self.detect_ui_mode)(&st.path, &language);
             let language_changed = language != st.language;
             st.language = language.clone();
@@ -931,7 +954,7 @@ impl Documents {
                 for o in self.observers() {
                     o.closed(doc, &old_path);
                     o.opened(&info);
-                    o.saved(doc, &st.path, &st.doc.text());
+                    o.saved(doc, &st.path, &info.text);
                 }
             }
             if language_changed {
@@ -963,6 +986,17 @@ impl Documents {
         self.with_doc(doc, |st| Ok(Self::info(doc, st)))
     }
 
+    /// Full snapshot only if the document is not marked `large` and fits within `max_bytes`.
+    /// Returns `Ok(None)` without copying the rope otherwise.
+    pub fn snapshot_within(&self, doc: DocId, max_bytes: usize) -> IdeResult<Option<DocumentInfo>> {
+        self.with_doc(doc, |st| {
+            if st.large || st.doc.len_bytes() > max_bytes {
+                return Ok(None);
+            }
+            Ok(Some(Self::info(doc, st)))
+        })
+    }
+
     /// Text, version and language only (cheaper than [`Documents::snapshot`]).
     pub fn text_snapshot(&self, doc: DocId) -> IdeResult<TextSnapshot> {
         self.with_doc(doc, |st| {
@@ -975,6 +1009,54 @@ impl Documents {
         })
     }
 
+    /// Like [`Documents::text_snapshot`], returning `Ok(None)` without copying
+    /// text when the document is marked `large`.
+    pub fn text_snapshot_if_small(&self, doc: DocId) -> IdeResult<Option<TextSnapshot>> {
+        self.with_doc(doc, |st| {
+            if st.large {
+                return Ok(None);
+            }
+            Ok(Some(TextSnapshot {
+                version: st.doc.version(),
+                language: st.language.clone(),
+                large: false,
+                text: st.doc.text(),
+            }))
+        })
+    }
+
+    /// Like [`Documents::text_snapshot`], returning `Ok(None)` without copying
+    /// text when the document is marked `large` or exceeds `max_bytes`.
+    pub fn text_snapshot_within(&self, doc: DocId, max_bytes: usize) -> IdeResult<Option<TextSnapshot>> {
+        self.with_doc(doc, |st| {
+            if st.large || st.doc.len_bytes() > max_bytes {
+                return Ok(None);
+            }
+            Ok(Some(TextSnapshot {
+                version: st.doc.version(),
+                language: st.language.clone(),
+                large: false,
+                text: st.doc.text(),
+            }))
+        })
+    }
+
+    /// Whether the document is marked `large` without copying its text.
+    pub fn is_large(&self, doc: DocId) -> IdeResult<bool> {
+        self.with_doc(doc, |st| Ok(st.large))
+    }
+
+    /// Current encoding label without copying the document text.
+    pub fn encoding(&self, doc: DocId) -> IdeResult<String> {
+        self.with_doc(doc, |st| Ok(st.encoding.clone()))
+    }
+
+    /// First-line prefix of an open document (capped at 1 KiB), without copying the rope.
+    pub fn first_line_of(&self, path: &Path) -> Option<String> {
+        let id = self.by_path(path)?;
+        self.with_doc(id, |st| Ok(st.doc.first_line_prefix(FIRST_LINE_LIMIT))).ok()
+    }
+
     pub fn by_path(&self, path: &Path) -> Option<DocId> {
         Self::lookup(&self.registry.lock(), path)
     }
@@ -983,6 +1065,19 @@ impl Documents {
     pub fn text_of(&self, path: &Path) -> Option<String> {
         let id = self.by_path(path)?;
         self.with_doc(id, |st| Ok(st.doc.text())).ok()
+    }
+
+    /// Current text of an open document if its byte size is within `max_bytes`.
+    /// Returns `None` if not open, `Some(None)` if open and too large, `Some(Some(text))` otherwise.
+    pub fn text_of_within(&self, path: &Path, max_bytes: usize) -> Option<Option<String>> {
+        let id = self.by_path(path)?;
+        self.with_doc(
+            id,
+            |st| {
+                if st.large || st.doc.len_bytes() > max_bytes { Ok(None) } else { Ok(Some(st.doc.text())) }
+            },
+        )
+        .ok()
     }
 
     /// Search overlays include closed properties files when their disk spelling
@@ -1052,8 +1147,8 @@ impl Documents {
             if st.closed || st.uri.is_some() {
                 continue;
             }
-            let text = st.doc.text();
-            let language = (self.detect_language)(&st.path, text.lines().next());
+            let first_line = st.doc.first_line_prefix(FIRST_LINE_LIMIT);
+            let language = (self.detect_language)(&st.path, (!first_line.is_empty()).then_some(first_line.as_str()));
             let ui_mode = (self.detect_ui_mode)(&st.path, &language);
             if language == st.language && ui_mode == st.ui_mode {
                 continue;
@@ -1061,8 +1156,8 @@ impl Documents {
             st.ui_mode = ui_mode;
             if language != st.language {
                 st.language = language.clone();
-                if st.observed {
-                    let info = Self::info_with_text(id, &st, text);
+                if st.observed && !st.large {
+                    let info = Self::info(id, &st);
                     for o in self.observers() {
                         o.closed(id, &st.path);
                         o.opened(&info);
@@ -1296,6 +1391,8 @@ impl Documents {
                     && (dedup
                         || st.dirty
                         || st.native_to_ascii
+                        || st.large
+                        || meta.len() > ide_vfs::LARGE_FILE_THRESHOLD
                         || ide_vfs::encode(&st.doc.text_for_save(), &st.encoding, st.has_bom)
                             .map(|bytes| bytes == std::fs::read(&st.path).unwrap_or_default())
                             .unwrap_or(true))
@@ -1328,9 +1425,15 @@ impl Documents {
                 if loaded.binary || st.binary {
                     return Ok(());
                 }
+                let was_large = st.large;
                 st.encoding = loaded.encoding;
                 st.has_bom = loaded.has_bom;
                 st.large = loaded.large;
+                if !was_large && st.large && st.observed {
+                    for o in self.observers() {
+                        o.closed(id, &st.path);
+                    }
+                }
                 let ec_eol = st.editorconfig.as_ref().and_then(|ec| ec.end_of_line);
                 st.doc.set_line_ending(ec_eol.unwrap_or_else(|| LineEnding::detect(&loaded.text)));
                 self.replace_locked(id, st, &loaded.text)?;
@@ -1343,10 +1446,28 @@ impl Documents {
     }
 }
 
+/// Maximum bytes of the first line inspected for hashbang / language detection.
+const FIRST_LINE_LIMIT: usize = 1024;
+
+/// Returns at most [`FIRST_LINE_LIMIT`] bytes of the first line (without trailing `\r`/`\n`).
+fn first_line_prefix(text: &str) -> Option<&str> {
+    if text.is_empty() {
+        return None;
+    }
+    let cap = text.len().min(FIRST_LINE_LIMIT);
+    let mut end = cap;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let slice = &text[..end];
+    let line_end = slice.find(['\n', '\r']).unwrap_or(slice.len());
+    Some(&slice[..line_end])
+}
+
 /// The first line of a file, read no further than a hashbang needs; `None` when it can't be read.
 fn first_line_on_disk(path: &Path) -> Option<String> {
     use std::io::{BufRead, Read};
     let mut line = String::new();
-    std::io::BufReader::new(std::fs::File::open(path).ok()?.take(1024)).read_line(&mut line).ok()?;
+    std::io::BufReader::new(std::fs::File::open(path).ok()?.take(FIRST_LINE_LIMIT as u64)).read_line(&mut line).ok()?;
     Some(line)
 }

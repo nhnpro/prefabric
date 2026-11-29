@@ -97,7 +97,12 @@ pub(crate) fn plugin_providers(
     kind: ProviderKind,
 ) -> Option<(std::sync::Arc<crate::plugins::PluginHost>, ProviderDocument)> {
     let plugins = editor_providers(kind)?;
-    let snap = host.project(window).ok()?.documents.snapshot(doc).ok()?;
+    let snap = host
+        .project(window)
+        .ok()?
+        .documents
+        .snapshot_within(doc, crate::plugins::navigation::MAX_DOCUMENT_BYTES)
+        .ok()??;
     let d = ProviderDocument {
         path: snap.path.0,
         language: snap.language.0,
@@ -383,10 +388,9 @@ pub async fn lsp_goto(host: &Host, window: &str, doc: DocId, pos: Pos, kind: Got
 async fn on_declaration_name(host: &Host, window: &str, doc: DocId, pos: Pos) -> bool {
     let Ok(project) = host.project(window) else { return false };
     blocking(move || {
-        let snap = project.documents.text_snapshot(doc)?;
-        if snap.large {
+        let Some(snap) = project.documents.text_snapshot_if_small(doc)? else {
             return Ok(false);
-        }
+        };
         let s = ide_syntax::Snapshot::doc(doc, snap.version, &snap.language, &snap.text);
         let cancel = ide_core::CancellationToken::new();
         let Ok(Some(at)) = project.structure.node_at(&s, Range::new(pos, pos), &cancel) else { return Ok(false) };
@@ -406,10 +410,9 @@ fn is_declaration_name(at: &ide_syntax::NodeAt) -> bool {
 async fn in_string_literal(host: &Host, window: &str, doc: DocId, pos: Pos) -> bool {
     let Ok(project) = host.project(window) else { return false };
     blocking(move || {
-        let snap = project.documents.text_snapshot(doc)?;
-        if snap.large {
+        let Some(snap) = project.documents.text_snapshot_if_small(doc)? else {
             return Ok(false);
-        }
+        };
         let s = ide_syntax::Snapshot::doc(doc, snap.version, &snap.language, &snap.text);
         Ok(string_at(&project.structure, &s, pos))
     })
@@ -1981,33 +1984,47 @@ pub struct PluginLanguageVisuals {
 #[command(trust = trusted)]
 pub async fn plugin_language_visuals(host: &Host, window: &str, doc: DocId) -> IdeResult<PluginLanguageVisuals> {
     let project = host.project(window)?;
-    let snap = project.documents.snapshot(doc)?;
     let generation = project.lsp.injection_generation();
     blocking(move || {
+        let Some(plugins) = crate::plugins::editor_plugin_host() else {
+            let version = project.documents.version(doc)?;
+            project.lsp.set_injections_at(doc, version, vec![], generation);
+            return Ok(PluginLanguageVisuals {
+                version: u64::from(version),
+                injections: vec![],
+                colors: vec![],
+                gutter_actions: vec![],
+                hover_actions: vec![],
+            });
+        };
+        let Some(snap) = project.documents.snapshot_within(doc, crate::plugins::navigation::MAX_DOCUMENT_BYTES)? else {
+            let version = project.documents.version(doc)?;
+            project.lsp.set_injections_at(doc, version, vec![], generation);
+            return Ok(PluginLanguageVisuals {
+                version: u64::from(version),
+                injections: vec![],
+                colors: vec![],
+                gutter_actions: vec![],
+                hover_actions: vec![],
+            });
+        };
+        let version = snap.version;
         let d = ProviderDocument {
             path: snap.path.0,
             language: snap.language.0,
-            version: u64::from(snap.version),
+            version: u64::from(version),
             text: snap.text,
         };
-        let mut out = PluginLanguageVisuals {
+        let out = PluginLanguageVisuals {
             version: d.version,
-            injections: vec![],
-            colors: vec![],
-            gutter_actions: vec![],
-            hover_actions: vec![],
+            injections: plugins.provide_injections(&d),
+            colors: plugins.language_colors(&d),
+            gutter_actions: plugins.language_gutter_actions(&d),
+            hover_actions: plugins.language_hover_actions(&d),
         };
-        if d.text.len() <= crate::plugins::navigation::MAX_DOCUMENT_BYTES
-            && let Some(plugins) = crate::plugins::editor_plugin_host()
-        {
-            out.injections = plugins.provide_injections(&d);
-            out.colors = plugins.language_colors(&d);
-            out.gutter_actions = plugins.language_gutter_actions(&d);
-            out.hover_actions = plugins.language_hover_actions(&d);
-        }
         project.lsp.set_injections_at(
             doc,
-            d.version as u32,
+            version,
             out.injections
                 .iter()
                 .map(|i| ide_lsp::InjectedRange {

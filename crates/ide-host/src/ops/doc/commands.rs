@@ -107,8 +107,9 @@ pub async fn doc_outline(host: &Host, window: &str, doc: DocId) -> IdeResult<Vec
     };
     let lsp = lsp.filter(|v| !v.is_empty());
     blocking(move || {
-        let snap = match project.documents.text_snapshot(doc) {
-            Ok(snap) => snap,
+        let snap = match project.documents.text_snapshot_if_small(doc) {
+            Ok(Some(snap)) => snap,
+            Ok(None) => return Ok(lsp.unwrap_or_default()),
             Err(e) => return lsp.ok_or(e),
         };
         let syntax = || project.syntax.outline(doc, &snap.language, snap.version, &snap.text);
@@ -116,14 +117,11 @@ pub async fn doc_outline(host: &Host, window: &str, doc: DocId) -> IdeResult<Vec
             // Server symbols carry no visibility, nor a kind for type aliases; borrow them from
             // the syntax tree.
             Some(mut items) => {
-                if !snap.large {
-                    let syntax = syntax();
-                    ide_language::merge_visibility(&mut items, &syntax);
-                    ide_language::merge_kinds(&mut items, &syntax);
-                }
+                let syntax = syntax();
+                ide_language::merge_visibility(&mut items, &syntax);
+                ide_language::merge_kinds(&mut items, &syntax);
                 items
             }
-            None if snap.large => Vec::new(),
             None => syntax(),
         })
     })
@@ -141,10 +139,9 @@ pub async fn doc_flutter_outline(host: &Host, window: &str, doc: DocId) -> IdeRe
 pub async fn doc_folding(host: &Host, window: &str, doc: DocId) -> IdeResult<Vec<FoldRange>> {
     let project = host.project(window)?;
     blocking(move || {
-        let snap = project.documents.text_snapshot(doc)?;
-        if snap.large {
+        let Some(snap) = project.documents.text_snapshot_if_small(doc)? else {
             return Ok(Vec::new());
-        }
+        };
         let mut folds = project.syntax.folding(doc, &snap.language, snap.version, &snap.text);
         if let Some(plugins) = crate::plugins::editor_providers_for(crate::plugins::ProviderKind::Folding) {
             let d = ide_plugin::ProviderDocument {
@@ -176,10 +173,9 @@ pub async fn doc_folding(host: &Host, window: &str, doc: DocId) -> IdeResult<Vec
 pub async fn doc_highlights(host: &Host, window: &str, doc: DocId) -> IdeResult<SyntaxHighlights> {
     let project = host.project(window)?;
     blocking(move || {
-        let snap = project.documents.text_snapshot(doc)?;
-        if snap.large {
+        let Some(snap) = project.documents.text_snapshot_if_small(doc)? else {
             return Ok(SyntaxHighlights::default());
-        }
+        };
         Ok(project.syntax.highlights(doc, &snap.language, snap.version, &snap.text))
     })
     .await
@@ -191,8 +187,13 @@ pub async fn doc_python_facts(host: &Host, window: &str, doc: DocId) -> IdeResul
     // Base names as written, a method's parameters, decorator semantics and its body shape.
     let project = host.project(window)?;
     let syntax = host.syntax();
-    let snap = project.documents.text_snapshot(doc)?;
-    blocking(move || Ok(syntax.python_facts(&snap.language, &snap.text))).await
+    blocking(move || {
+        let Some(snap) = project.documents.text_snapshot_if_small(doc)? else {
+            return Ok(ide_language::PythonFacts::default());
+        };
+        Ok(syntax.python_facts(&snap.language, &snap.text))
+    })
+    .await
 }
 
 /// Extend Selection (⌥↑): syntax ranges around `offset`, innermost first.
