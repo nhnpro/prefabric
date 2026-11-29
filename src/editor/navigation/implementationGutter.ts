@@ -18,7 +18,7 @@
 import { RangeSet, StateEffect, StateField, type Extension, type Text } from "@codemirror/state";
 import { EditorView, GutterMarker, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { iconAreaSource, mapLineStart } from "@/editor/core/cm/iconArea";
-import { isLibrarySource, shownAgain, type EditorDocContext } from "@/editor/api";
+import { isLibrarySource, onEditorEvent, shownAgain, type EditorDocContext } from "@/editor/api";
 import { docOf, debounce, isUnavailable, lspRequest } from "@/editor/lsp/lsp";
 import { featureBackoff, onServerSettled } from "@/editor/lsp/availability";
 import { isNavigating, onNavigation } from "@/editor/lsp/foreground";
@@ -132,10 +132,19 @@ function watchChanges() {
       else plugin.resumeAfterNavigation();
     }
   });
+  onEditorEvent((e) => {
+    if (e.type === "docClosed") docMarkers.delete(e.path);
+  });
 }
+
+const MAX_CACHED_DOC_LENGTH = 1_000_000;
 
 /** The cache for `doc` at `path`: kept while its text and other files are unchanged. */
 export function markersOf(path: string, doc: Text): DocMarkers {
+  if (doc.length > MAX_CACHED_DOC_LENGTH) {
+    docMarkers.delete(path);
+    return { doc, cache: emptyCache(), outline: null, changes };
+  }
   let entry = docMarkers.get(path);
   if (!entry || entry.doc !== doc) entry = { doc, cache: emptyCache(), outline: null, changes };
   else if (entry.changes !== changes) entry = { ...entry, cache: emptyCache(), changes };

@@ -83,6 +83,34 @@ interface RemotePatch {
 const RESYNC_GRACE_MS = 60;
 const MAX_REBASES = 5;
 
+const CHUNK_SPLIT_THRESHOLD = 262_144;
+const CHUNK_LINES = 4096;
+
+/** Builds a CodeMirror `Text` without allocating a huge intermediate `split("\n")` array for large files. */
+export function textFromString(text: string): Text {
+  if (text.length <= CHUNK_SPLIT_THRESHOLD) return Text.of(text.split("\n"));
+  let acc: Text | null = null;
+  const batch: string[] = [];
+  let start = 0;
+  for (;;) {
+    const nl = text.indexOf("\n", start);
+    if (nl < 0) {
+      batch.push(text.slice(start));
+      break;
+    }
+    batch.push(text.slice(start, nl));
+    start = nl + 1;
+    if (batch.length >= CHUNK_LINES) {
+      batch.push("");
+      const chunk = Text.of(batch);
+      acc = acc ? acc.append(chunk) : chunk;
+      batch.length = 0;
+    }
+  }
+  const tail = Text.of(batch);
+  return acc ? acc.append(tail) : tail;
+}
+
 export class DocSync {
   serverVersion: number;
   confirmed: Text;
@@ -112,7 +140,7 @@ export class DocSync {
     private schedule: Scheduler = frameScheduler,
   ) {
     this.serverVersion = version;
-    this.confirmed = typeof text === "string" ? Text.of(text.split("\n")) : text;
+    this.confirmed = typeof text === "string" ? textFromString(text) : text;
     this.localText = this.confirmed;
   }
 
@@ -338,7 +366,7 @@ export class DocSync {
     this.inflightStale = false;
     this.rebases = 0;
     this.pendingRemote = this.pendingRemote.filter((p) => p.version > snap.version);
-    this.confirmed = Text.of(snap.text.split("\n"));
+    this.confirmed = textFromString(snap.text);
     this.serverVersion = snap.version;
     const changes = minimalChanges(local, snap.text);
     if (changes.length) {

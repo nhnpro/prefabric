@@ -343,6 +343,7 @@ export function inlineBlame(ctx: EditorDocContext): Extension {
         const vcs = useVcs.getState();
         const status = statusOf(ctx.path);
         return (
+          !ctx.large &&
           workflowSettings().vcs.git.inlineBlame &&
           isTauri() &&
           vcs.available &&

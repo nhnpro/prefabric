@@ -263,7 +263,7 @@ export class EditorSlot {
     this.handle = null;
     this.view = null;
     this.kept = view;
-    if (!keep) return this.release();
+    if (!keep || this.model.isLarge) return this.release();
     view.dom.remove();
     this.tooltipLayer?.remove();
     keptSlots.push(this);

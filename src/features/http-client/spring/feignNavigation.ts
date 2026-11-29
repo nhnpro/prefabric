@@ -372,6 +372,7 @@ export function feignEditorExtension(context: EditorDocContext): Extension {
         schedule(delay: number) {
           clearTimeout(this.timer);
           this.timer = setTimeout(() => {
+            if (this.view.state.doc.length > 2 * 1024 * 1024) return;
             const found = feignMethods(this.view.state.doc.toString()).map((c) => ({
               pos: this.view.state.doc.lineAt(c.nameFrom).from,
               offset: c.nameFrom,

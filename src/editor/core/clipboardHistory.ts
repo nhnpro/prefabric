@@ -9,6 +9,8 @@ import { tx } from "@/platform/i18n";
 import { filterCopiedText } from "./cm/clipboard";
 
 export const MAX_CLIPBOARD_ENTRIES = 30;
+/** Copies larger than this stay on the OS clipboard without being pinned in the in-app history ring. */
+export const MAX_CLIPBOARD_ENTRY_CHARS = 256 * 1024;
 
 interface ClipboardEntry {
   text: string;
@@ -23,7 +25,7 @@ export function clipboardHistory(): readonly ClipboardEntry[] {
 
 /** Adds `text` on top; an existing equal entry moves up instead of repeating. */
 export function recordClipboard(text: string, linewise = false) {
-  if (!text && !linewise) return;
+  if ((!text && !linewise) || text.length > MAX_CLIPBOARD_ENTRY_CHARS) return;
   entries = [{ text, linewise }, ...entries.filter((e) => e.text !== text)].slice(0, MAX_CLIPBOARD_ENTRIES);
 }
 

@@ -30,7 +30,12 @@ export function readFileText(path: string): Promise<string> {
   let p = texts.get(path);
   if (!p) {
     p = isVirtualUri(path) ? virtualDocument(path).then((d) => d.text) : call(commands.fsReadText(path));
-    p.catch(() => texts.delete(path));
+    p.then(
+      (text) => {
+        if (text.length > MAX_PARSE && texts.get(path) === p) texts.delete(path);
+      },
+      () => texts.delete(path),
+    );
     texts.set(path, p);
     if (texts.size > 40) texts.delete(texts.keys().next().value!);
   }
@@ -81,7 +86,7 @@ export async function lineTokens({ path, line, col }: LineSource, text: string):
   const language = languageForPath(path);
   if (!language || !text) return [];
   const source = editorsFor(path)[0]?.view.state.doc ?? (await readFileText(path).catch(() => null));
-  if (source == null) return highlightTokens(text, language);
+  if (source == null || source.length > MAX_PARSE) return highlightTokens(text, language);
   let h = highlighted.get(path);
   if (h?.source !== source) {
     h = { source, parsed: parseWhole(source, language), lines: new Map() };

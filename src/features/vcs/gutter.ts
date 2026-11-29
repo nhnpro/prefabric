@@ -17,7 +17,6 @@ import {
   type EditorDocContext,
   type ScrollbarMark,
 } from "@/editor/api";
-import { lineStarts } from "./hunks";
 import { useVcs } from "./store";
 
 /** A hunk with its current extent as document offsets (mapped through edits). */
@@ -33,10 +32,11 @@ interface HunkState {
   markers: RangeSet<GutterMarker>;
 }
 
+/** Above this many gutter markers, map incrementally during typing and rebuild once the backend diff settles. */
+const INCREMENTAL_MARKER_THRESHOLD = 2_000;
+
 function toEditorHunks(hunks: readonly LineHunk[], doc: Text): EditorHunk[] {
-  const text = doc.toString();
-  const starts = lineStarts(text);
-  const at = (line: number) => starts[Math.min(line, starts.length - 1)]!;
+  const at = (line: number) => (line >= doc.lines ? doc.length : doc.line(Math.max(1, line + 1)).from);
   return hunks.map((h) => ({ ...h, from: at(h.start), to: h.lines === 0 ? at(h.start) : at(h.start + h.lines) }));
 }
 
@@ -90,7 +90,11 @@ export const hunkField = StateField.define<HunkState>({
       const to = Math.max(from, tr.changes.mapPos(h.to, h.to === h.from ? -1 : 1));
       return { ...h, from, to };
     });
-    return { hunks, markers: buildMarkers(hunks, tr.state.doc) };
+    const markers =
+      value.markers.size > INCREMENTAL_MARKER_THRESHOLD
+        ? value.markers.map(tr.changes)
+        : buildMarkers(hunks, tr.state.doc);
+    return { hunks, markers };
   },
   provide: (f) => lineChanges.from(f, (v) => v.hunks),
 });
@@ -264,8 +268,8 @@ function laneClicks(path: string): Extension {
 
 /** Extensions for one text editor (registered via `registerEditorContribution`). */
 export function changeMarkers(ctx: EditorDocContext): Extension {
-  // Library classes are not in the working tree.
-  if (ctx.virtual) return [];
+  // Library classes are not in the working tree; large files skip line diffs.
+  if (ctx.virtual || ctx.large) return [];
   const path = ctx.path;
   return [
     hunkField,

@@ -199,6 +199,8 @@ function headerPanel(path: string) {
 
 const REVALIDATE_DELAY = 300;
 
+const MAX_GRAPHQL_SCAN_LENGTH = 2 * 1024 * 1024;
+
 /** Re-checks the schema from the editor's text as it is edited. */
 function revalidation(path: string) {
   return ViewPlugin.fromClass(
@@ -206,9 +208,12 @@ function revalidation(path: string) {
       timer: ReturnType<typeof setTimeout> | undefined;
       constructor(readonly view: EditorView) {}
       update(u: ViewUpdate) {
-        if (!u.docChanged) return;
+        if (!u.docChanged || u.state.doc.length > MAX_GRAPHQL_SCAN_LENGTH) return;
         clearTimeout(this.timer);
-        this.timer = setTimeout(() => revalidateFile(path, this.view.state.doc.toString()), REVALIDATE_DELAY);
+        this.timer = setTimeout(() => {
+          if (this.view.state.doc.length <= MAX_GRAPHQL_SCAN_LENGTH)
+            revalidateFile(path, this.view.state.doc.toString());
+        }, REVALIDATE_DELAY);
       }
       destroy() {
         clearTimeout(this.timer);
@@ -239,12 +244,14 @@ class EndpointMarker extends GutterMarker {
 
 function endpointMarkers(name: string) {
   const compute = (state: EditorState) =>
-    RangeSet.of(
-      endpointLines(name, state.doc.toString())
-        .filter((e) => e.line < state.doc.lines)
-        .map((e) => new EndpointMarker(e.endpoint).range(state.doc.line(e.line + 1).from)),
-      true,
-    );
+    state.doc.length > MAX_GRAPHQL_SCAN_LENGTH
+      ? RangeSet.empty
+      : RangeSet.of(
+          endpointLines(name, state.doc.toString())
+            .filter((e) => e.line < state.doc.lines)
+            .map((e) => new EndpointMarker(e.endpoint).range(state.doc.line(e.line + 1).from)),
+          true,
+        );
   return StateField.define<RangeSet<GutterMarker>>({
     create: compute,
     update: (value, tr) => (tr.docChanged ? compute(tr.state) : value),
