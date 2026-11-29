@@ -9443,5 +9443,7 @@
   "Replace with CompareTag(...)": "替换为 CompareTag(...)",
   "Extract Shader.PropertyToID field": "提取 Shader.PropertyToID 字段",
   "Extract Animator.StringToHash field": "提取 Animator.StringToHash 字段",
-  "Cache Camera.main in Awake()": "在 Awake() 中缓存 Camera.main"
+  "Cache Camera.main in Awake()": "在 Awake() 中缓存 Camera.main",
+  "UXML asset '{target}' not found in project": "项目中未找到 UXML 资源 '{target}'",
+  "USS class '.{className}' not found in linked stylesheets": "在已关联的样式表中未找到 USS 类 '.{className}'"
 }
