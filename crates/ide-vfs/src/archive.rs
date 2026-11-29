@@ -283,8 +283,12 @@ pub(crate) fn entry_size(archive_path: &Path, entry: &str) -> IdeResult<(u64, f6
     Ok((node.size, a.mtime_ms))
 }
 
-/// The contents of a file inside an archive, and the archive's mtime (ms).
-pub fn read_archive_entry(archive_path: &Path, entry: &str) -> IdeResult<(Vec<u8>, f64)> {
+/// Reads at most `max_bytes` from an archive entry and returns the archive's mtime (ms).
+pub(crate) fn read_archive_entry_limited(
+    archive_path: &Path,
+    entry: &str,
+    max_bytes: u64,
+) -> IdeResult<(Vec<u8>, f64)> {
     let a = archive(archive_path)?;
     let index = match a.nodes.get(entry) {
         Some(Node { dir: false, index: Some(i), .. }) => *i,
@@ -294,9 +298,10 @@ pub fn read_archive_entry(archive_path: &Path, entry: &str) -> IdeResult<(Vec<u8
     let bytes = match &a.contents {
         Contents::Zip(zip) => {
             let mut zip = zip.lock();
-            let mut file = zip.by_index(index).map_err(|e| zip_error(archive_path, e))?;
-            let mut bytes = Vec::with_capacity(file.size().min(crate::MAX_OPEN_SIZE) as usize);
-            file.read_to_end(&mut bytes)?;
+            let file = zip.by_index(index).map_err(|e| zip_error(archive_path, e))?;
+            let cap = file.size().min(max_bytes) as usize;
+            let mut bytes = Vec::with_capacity(cap);
+            file.take(max_bytes).read_to_end(&mut bytes)?;
             bytes
         }
         Contents::Tar(file) => {
@@ -307,16 +312,29 @@ pub fn read_archive_entry(archive_path: &Path, entry: &str) -> IdeResult<(Vec<u8
                 if i != index {
                     continue;
                 }
-                let mut entry = entry.map_err(|e| IdeError::invalid(format!("{}: {e}", archive_path.display())))?;
-                let mut bytes =
-                    Vec::with_capacity(entry.header().size().unwrap_or_default().min(crate::MAX_OPEN_SIZE) as usize);
-                entry.read_to_end(&mut bytes)?;
+                let entry = entry.map_err(|e| IdeError::invalid(format!("{}: {e}", archive_path.display())))?;
+                let cap = entry.header().size().unwrap_or_default().min(max_bytes) as usize;
+                let mut bytes = Vec::with_capacity(cap);
+                entry.take(max_bytes).read_to_end(&mut bytes)?;
                 return Ok((bytes, a.mtime_ms));
             }
             return Err(IdeError::not_found(format!("{entry} not found in {}", archive_path.display())));
         }
     };
     Ok((bytes, a.mtime_ms))
+}
+
+/// The contents of a file inside an archive (bounded by [`crate::MAX_OPEN_SIZE`]), and the archive's mtime (ms).
+pub fn read_archive_entry(archive_path: &Path, entry: &str) -> IdeResult<(Vec<u8>, f64)> {
+    let (bytes, mtime_ms) = read_archive_entry_limited(archive_path, entry, crate::MAX_OPEN_SIZE + 1)?;
+    if bytes.len() as u64 > crate::MAX_OPEN_SIZE {
+        return Err(IdeError::invalid(format!(
+            "{} is too large to open (> {} MiB)",
+            archive_path.display(),
+            crate::MAX_OPEN_SIZE / (1024 * 1024)
+        )));
+    }
+    Ok((bytes, mtime_ms))
 }
 
 #[cfg(test)]

@@ -104,6 +104,12 @@ pub(super) fn folding(
     text: &str,
     tokens: &CommentTokens,
 ) -> Vec<FoldRange> {
+    // No fold range can have end_line > start_line in a single-line file (e.g. minified bundles).
+    if !text.contains('\n') {
+        return Vec::new();
+    }
+    let has_region_markers =
+        contains_ignore_case(text.as_bytes(), b"region") || contains_ignore_case(text.as_bytes(), b"editor-fold");
     let mut out: Vec<FoldRange> = Vec::new();
     let mut comments: Vec<Comment> = Vec::new();
     let mut cursor = tree.walk();
@@ -139,7 +145,7 @@ pub(super) fn folding(
         }
         if start == end {
             // Nothing else on a single line folds; only comments inside can (see `may_hold_fold_comment`).
-            return may_hold_fold_comment(kinds, &node, text);
+            return may_hold_fold_comment(kinds, &node, text, has_region_markers);
         }
         if !node.is_named() {
             return true;
@@ -163,17 +169,24 @@ fn push(out: &mut Vec<FoldRange>, start: usize, end: usize, kind: FoldKind) {
     }
 }
 
+/// Maximum byte span of a single-line node scanned for embedded region markers.
+const MAX_SINGLE_LINE_REGION_SCAN: usize = 8 * 1024;
+
 /// Whether a comment inside single-line `node` can affect comment folds: an
 /// own-line comment (it must start where `node` starts) or a region marker
 /// (which counts wherever it is). Lets the walk skip most of the tree: a 2 MB
 /// file has ~800k nodes, nearly all of them on a single line.
-fn may_hold_fold_comment(kinds: &KindTable, node: &Node, text: &str) -> bool {
+fn may_hold_fold_comment(kinds: &KindTable, node: &Node, text: &str, has_region_markers: bool) -> bool {
     if node.child_count() == 0 {
         return false;
     }
-    let bytes = text.as_bytes().get(node.start_byte()..node.end_byte()).unwrap_or_default();
-    if contains_ignore_case(bytes, b"region") || contains_ignore_case(bytes, b"editor-fold") {
-        return true;
+    if has_region_markers {
+        let bytes = text.as_bytes().get(node.start_byte()..node.end_byte()).unwrap_or_default();
+        if bytes.len() <= MAX_SINGLE_LINE_REGION_SCAN
+            && (contains_ignore_case(bytes, b"region") || contains_ignore_case(bytes, b"editor-fold"))
+        {
+            return true;
+        }
     }
     if !own_line(text, node.start_byte(), node.start_position().column) {
         return false;

@@ -26,7 +26,7 @@ impl ReplaceHost for DocumentsHost<'_> {
                 if edits.is_empty() {
                     return Ok(0);
                 }
-                if docs.text_snapshot(doc)?.version != snap.version {
+                if docs.version(doc)? != snap.version {
                     continue;
                 }
                 docs.apply_edits(doc, &edits)?;

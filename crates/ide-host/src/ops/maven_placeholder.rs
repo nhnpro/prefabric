@@ -15,8 +15,10 @@ use std::path::Path;
 pub(crate) async fn definition(host: &Host, window: &str, doc: DocId, pos: Pos) -> Option<Location> {
     let project = host.project(window).ok()?;
     blocking(move || {
-        let snap = project.documents.text_snapshot(doc)?;
-        if snap.large || !matches!(snap.language.as_str(), "yaml" | "properties") {
+        let Some(snap) = project.documents.text_snapshot_if_small(doc)? else {
+            return Ok(None);
+        };
+        if !matches!(snap.language.as_str(), "yaml" | "properties") {
             return Ok(None);
         }
         let path = project.documents.identity(doc)?.0;

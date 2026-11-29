@@ -30,10 +30,9 @@ async fn on_doc<T: Send + 'static>(
     let project: Arc<Project> = host.project(window)?;
     let cancel = request.map_or_else(CancellationToken::new, |id| host.begin_request(id));
     let result = blocking(move || {
-        let snap = project.documents.text_snapshot(doc)?;
-        if snap.large {
+        let Some(snap) = project.documents.text_snapshot_if_small(doc)? else {
             return Err(IdeError::unavailable("file is too large for syntax analysis"));
-        }
+        };
         let s = Snapshot::doc(doc, snap.version, &snap.language, &snap.text);
         Ok(f(&project.structure, &s, &cancel)?)
     })
@@ -128,8 +127,11 @@ pub async fn syntax_identifiers_in_files(
     let result = blocking(move || {
         let load = |path: &std::path::Path| {
             if let Some(doc) = project.documents.by_path(path) {
-                let snap = project.documents.text_snapshot(doc).ok()?;
-                return (!snap.large).then_some((snap.language, Some((doc, snap.version)), snap.text));
+                let snap = project.documents.text_snapshot_if_small(doc).ok()??;
+                return Some((snap.language, Some((doc, snap.version)), snap.text));
+            }
+            if std::fs::metadata(path).is_ok_and(|m| m.len() > ide_vfs::LARGE_FILE_THRESHOLD) {
+                return None;
             }
             let text = project.text_of(path).ok()?;
             let first_line = text.lines().next();

@@ -312,6 +312,9 @@ impl LocalHistory {
 
     /// Records a snapshot unless it equals the latest one recorded for `path`.
     pub fn record(&self, path: &Path, content: &str, label: &str) -> IdeResult<()> {
+        if content.len() as u64 > AUTO_SNAPSHOT_LIMIT {
+            return Ok(());
+        }
         self.store(path, content, label, false, None).map(|_| ())
     }
 

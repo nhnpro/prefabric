@@ -23,7 +23,7 @@ impl Encoding {
         }
     }
 
-    fn unit_len(self, c: char) -> usize {
+    pub(crate) fn unit_len(self, c: char) -> usize {
         match self {
             Self::Utf8 => c.len_utf8(),
             Self::Utf16 => c.len_utf16(),
@@ -65,9 +65,8 @@ impl DocText {
                 0
             }
         };
-        let bytes = self.text.as_bytes();
         let mut i = start;
-        while let Some(off) = memchr(b'\n', &bytes[i..]) {
+        while let Some(off) = self.text[i..].find('\n') {
             i += off + 1;
             self.lines.push(i);
         }
@@ -99,7 +98,17 @@ impl DocText {
         let start = self.byte_offset(range.start);
         let end = self.byte_offset(range.end).max(start);
         self.text.replace_range(start..end, text);
-        self.reindex_from(range.start.line as usize + 1);
+        let start_line = range.start.line as usize;
+        if range.end.line == range.start.line && !text.contains('\n') {
+            let delta = text.len() as isize - (end - start) as isize;
+            if delta != 0 {
+                for off in &mut self.lines[start_line + 1..] {
+                    *off = (*off as isize + delta) as usize;
+                }
+            }
+        } else {
+            self.reindex_from(start_line + 1);
+        }
         Ok(())
     }
 
@@ -149,6 +158,9 @@ pub fn convert_line_col(line: &str, pos: lsp_types::Position, enc: Encoding) -> 
 /// Byte index of column `col` (in `enc` units) within `line`, clamped and
 /// snapped to a char boundary.
 pub fn col_to_byte(line: &str, col: usize, enc: Encoding) -> usize {
+    if line.is_ascii() {
+        return col.min(line.len());
+    }
     let mut acc = 0;
     for (i, c) in line.char_indices() {
         if acc >= col {
@@ -165,9 +177,12 @@ pub fn col_to_byte(line: &str, col: usize, enc: Encoding) -> usize {
 
 /// Length of `s` in `enc` code units.
 pub fn units(s: &str, enc: Encoding) -> usize {
+    if s.is_ascii() {
+        return s.len();
+    }
     match enc {
         Encoding::Utf8 => s.len(),
-        Encoding::Utf16 => s.chars().map(char::len_utf16).sum(),
+        Encoding::Utf16 => s.as_bytes().iter().map(|&b| usize::from((b & 0xC0) != 0x80) + usize::from(b >= 0xF0)).sum(),
         Encoding::Utf32 => s.chars().count(),
     }
 }
@@ -177,13 +192,14 @@ pub fn convert_offsets(s: &str, start: usize, end: usize, enc: Encoding) -> (u32
     if enc == Encoding::Utf16 {
         return (start as u32, end as u32);
     }
+    if s.is_ascii() {
+        let a = start.min(s.len()) as u32;
+        let b = end.min(s.len()).max(a as usize) as u32;
+        return (a, b);
+    }
     let b0 = col_to_byte(s, start, enc);
     let b1 = col_to_byte(s, end, enc).max(b0);
     (units(&s[..b0], Encoding::Utf16) as u32, units(&s[..b1], Encoding::Utf16) as u32)
-}
-
-fn memchr(needle: u8, hay: &[u8]) -> Option<usize> {
-    hay.iter().position(|&b| b == needle)
 }
 
 #[cfg(test)]

@@ -1386,15 +1386,23 @@ impl Project {
 
     fn file_encoding(&self, path: &Path, rev: Option<&str>) -> IdeResult<&'static encoding_rs::Encoding> {
         if let Some(id) = self.documents.by_path(path) {
-            let info = self.documents.snapshot(id)?;
-            return encoding_rs::Encoding::for_label(info.encoding.as_bytes())
+            let enc = self.documents.encoding(id)?;
+            return encoding_rs::Encoding::for_label(enc.as_bytes())
                 .ok_or_else(|| ide_core::IdeError::invalid("unknown document encoding"));
         }
         let defaults = self.documents.file_defaults();
         let fallback = defaults.fallback_for(path);
         // The working file only when it is a regular file: a path that is a directory there
         // (a committed symlink to a folder, a file replaced by a folder) has only its blob.
-        if path.is_file() {
+        if let Ok(meta) = std::fs::metadata(path)
+            && meta.is_file()
+        {
+            if meta.len() > ide_vfs::LARGE_FILE_THRESHOLD {
+                use std::io::Read;
+                let mut head = Vec::with_capacity(64 * 1024);
+                std::fs::File::open(path)?.take(64 * 1024).read_to_end(&mut head)?;
+                return Ok(ide_vfs::detect_encoding(&head, fallback));
+            }
             let loaded = ide_vfs::load_text_with_fallback(path, fallback)?;
             return encoding_rs::Encoding::for_label(loaded.encoding.as_bytes())
                 .ok_or_else(|| ide_core::IdeError::invalid("unknown file encoding"));

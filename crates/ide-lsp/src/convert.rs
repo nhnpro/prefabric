@@ -972,6 +972,12 @@ pub fn inlay_hint(conv: &Conv, path: &Path, h: lsp::InlayHint) -> InlayHint {
 pub fn decode_semantic_tokens(data: &[i64], enc: Encoding, text: Option<&DocText>) -> Vec<u32> {
     let mut out: Vec<[u32; 5]> = Vec::with_capacity(data.len() / 5);
     let (mut line, mut start) = (0i64, 0i64);
+    // Streaming cursor for non-UTF-16 servers so long/minified non-ASCII lines decode in O(N) instead of O(N^2).
+    let mut cursor_line: Option<u32> = None;
+    let mut cursor_ascii = true;
+    let mut cursor_byte = 0usize;
+    let mut cursor_enc = 0usize;
+    let mut cursor_u16 = 0usize;
     for &[dl, ds, len, ty, mods] in data.as_chunks::<5>().0 {
         if dl == 0 {
             start = start.saturating_add(ds);
@@ -985,8 +991,48 @@ pub fn decode_semantic_tokens(data: &[i64], enc: Encoding, text: Option<&DocText
         let (col, len16) = match (enc, text) {
             (Encoding::Utf16, _) | (_, None) => (start, len),
             (_, Some(t)) => {
-                let (a, b) = convert_offsets(t.line(line as usize), start as usize, start as usize + len as usize, enc);
-                (a, b - a)
+                let line_str = t.line(line as usize);
+                if cursor_line != Some(line) {
+                    cursor_line = Some(line);
+                    cursor_ascii = line_str.is_ascii();
+                    cursor_byte = 0;
+                    cursor_enc = 0;
+                    cursor_u16 = 0;
+                }
+                if cursor_ascii {
+                    let s = (start as usize).min(line_str.len()) as u32;
+                    let e = ((start as usize).saturating_add(len as usize)).min(line_str.len()) as u32;
+                    (s, e - s)
+                } else {
+                    let target_start = start as usize;
+                    let target_end = target_start.saturating_add(len as usize);
+                    if target_start < cursor_enc {
+                        cursor_byte = 0;
+                        cursor_enc = 0;
+                        cursor_u16 = 0;
+                    }
+                    let advance = |byte: &mut usize, enc_col: &mut usize, u16_col: &mut usize, target: usize| {
+                        for (rel, c) in line_str[*byte..].char_indices() {
+                            if *enc_col >= target {
+                                *byte += rel;
+                                return;
+                            }
+                            let step = enc.unit_len(c);
+                            if *enc_col + step > target {
+                                *byte += rel;
+                                return;
+                            }
+                            *enc_col += step;
+                            *u16_col += c.len_utf16();
+                        }
+                        *byte = line_str.len();
+                    };
+                    advance(&mut cursor_byte, &mut cursor_enc, &mut cursor_u16, target_start);
+                    let col_start = cursor_u16 as u32;
+                    let (mut b1, mut e1, mut u1) = (cursor_byte, cursor_enc, cursor_u16);
+                    advance(&mut b1, &mut e1, &mut u1, target_end);
+                    (col_start, (u1 as u32).saturating_sub(col_start))
+                }
             }
         };
         out.push([line, col, len16, ty as u32, mods as u32]);

@@ -6,9 +6,13 @@
 
 use ide_core::{Pos, Range};
 
+const CHECKPOINT: usize = 4096;
+
 pub(crate) struct Lines<'a> {
     text: &'a str,
     starts: Vec<usize>,
+    /// `(byte, utf16 offset)` at char boundaries roughly every [`CHECKPOINT`] bytes; empty for ASCII.
+    checkpoints: Vec<(usize, usize)>,
 }
 
 impl<'a> Lines<'a> {
@@ -16,7 +20,32 @@ impl<'a> Lines<'a> {
         let mut starts = Vec::with_capacity(text.len() / 40 + 1);
         starts.push(0);
         starts.extend(memchr::memchr_iter(b'\n', text.as_bytes()).map(|i| i + 1));
-        Self { text, starts }
+        let mut checkpoints = Vec::new();
+        if !text.is_ascii() {
+            checkpoints.reserve(text.len() / CHECKPOINT + 1);
+            checkpoints.push((0, 0));
+            let mut units = 0usize;
+            let mut at = 0usize;
+            while at < text.len() {
+                let mut end = (at + CHECKPOINT).min(text.len());
+                while !text.is_char_boundary(end) {
+                    end += 1;
+                }
+                units += utf16_len(&text[at..end]) as usize;
+                checkpoints.push((end, units));
+                at = end;
+            }
+        }
+        Self { text, starts, checkpoints }
+    }
+
+    fn utf16_at(&self, byte: usize) -> usize {
+        if self.checkpoints.is_empty() {
+            return byte;
+        }
+        let k = self.checkpoints.partition_point(|&(b, _)| b <= byte) - 1;
+        let (b, u) = self.checkpoints[k];
+        u + utf16_len(&self.text[b..byte]) as usize
     }
 
     pub(crate) fn text(&self) -> &'a str {
@@ -34,7 +63,8 @@ impl<'a> Lines<'a> {
     pub(crate) fn pos(&self, byte: usize) -> Pos {
         let byte = floor_char(self.text, byte.min(self.text.len()));
         let line = self.line_of(byte);
-        Pos::new(line as u32, utf16_len(&self.text[self.starts[line]..byte]))
+        let start = self.starts[line];
+        Pos::new(line as u32, (self.utf16_at(byte) - self.utf16_at(start)) as u32)
     }
 
     pub(crate) fn range(&self, start: usize, end: usize) -> Range {
@@ -44,8 +74,19 @@ impl<'a> Lines<'a> {
     /// Byte offset of a position, clamped to its line and to the text.
     pub(crate) fn byte(&self, pos: Pos) -> usize {
         let Some(&start) = self.starts.get(pos.line as usize) else { return self.text.len() };
-        let line = &self.text[start..self.line_end(pos.line as usize)];
-        start + utf16_to_byte(line, pos.col as usize)
+        let end = self.line_end(pos.line as usize);
+        if self.checkpoints.is_empty() {
+            return (start + pos.col as usize).min(end);
+        }
+        let target = self.utf16_at(start) + pos.col as usize;
+        let k = self.checkpoints.partition_point(|&(_, u)| u <= target) - 1;
+        let (b, u) = self.checkpoints[k];
+        let base = b.max(start);
+        if base >= end {
+            return end;
+        }
+        let remain = if b >= start { target - u } else { pos.col as usize };
+        base + utf16_to_byte(&self.text[base..end], remain)
     }
 
     /// `(start, end)` bytes of a range, ordered.

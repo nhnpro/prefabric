@@ -2,16 +2,46 @@
 
 use ide_core::{Pos, Range};
 
+const CHECKPOINT: usize = 4096;
+
 pub(crate) struct Lines<'a> {
     text: &'a str,
     starts: Vec<usize>,
+    /// `(byte, utf16 offset)` at char boundaries roughly every [`CHECKPOINT`] bytes; empty for ASCII.
+    checkpoints: Vec<(usize, usize)>,
 }
 
 impl<'a> Lines<'a> {
     pub(crate) fn new(text: &'a str) -> Self {
-        let mut starts = vec![0];
-        starts.extend(text.bytes().enumerate().filter(|&(_, b)| b == b'\n').map(|(i, _)| i + 1));
-        Self { text, starts }
+        let mut starts = Vec::with_capacity(text.len() / 40 + 1);
+        starts.push(0);
+        starts.extend(text.match_indices('\n').map(|(i, _)| i + 1));
+        let mut checkpoints = Vec::new();
+        if !text.is_ascii() {
+            checkpoints.reserve(text.len() / CHECKPOINT + 1);
+            checkpoints.push((0, 0));
+            let mut units = 0usize;
+            let mut at = 0usize;
+            while at < text.len() {
+                let mut end = (at + CHECKPOINT).min(text.len());
+                while !text.is_char_boundary(end) {
+                    end += 1;
+                }
+                units += utf16_len(&text[at..end]);
+                checkpoints.push((end, units));
+                at = end;
+            }
+        }
+        Self { text, starts, checkpoints }
+    }
+
+    fn utf16_at(&self, byte: usize) -> usize {
+        if self.checkpoints.is_empty() {
+            return byte;
+        }
+        let k = self.checkpoints.partition_point(|&(b, _)| b <= byte) - 1;
+        let (b, u) = self.checkpoints[k];
+        u + utf16_len(&self.text[b..byte])
     }
 
     pub(crate) fn line_of(&self, byte: usize) -> usize {
@@ -24,8 +54,8 @@ impl<'a> Lines<'a> {
             byte -= 1;
         }
         let line = self.line_of(byte);
-        let col: usize = self.text[self.starts[line]..byte].chars().map(char::len_utf16).sum();
-        Pos::new(line as u32, col as u32)
+        let start = self.starts[line];
+        Pos::new(line as u32, (self.utf16_at(byte) - self.utf16_at(start)) as u32)
     }
 
     pub(crate) fn range(&self, start: usize, end: usize) -> Range {
@@ -39,6 +69,13 @@ impl<'a> Lines<'a> {
         let end = self.starts.get(line + 1).map_or(self.text.len(), |&s| s - 1);
         self.text[start..end].trim_end_matches('\r')
     }
+}
+
+fn utf16_len(s: &str) -> usize {
+    if s.is_ascii() {
+        return s.len();
+    }
+    s.as_bytes().iter().map(|&b| usize::from((b & 0xC0) != 0x80) + usize::from(b >= 0xF0)).sum()
 }
 
 #[cfg(test)]

@@ -50,8 +50,7 @@ fn archive_bytes(path: &Path, limit: u64) -> IdeResult<Option<Vec<u8>>> {
 pub fn probe(path: &Path) -> IdeResult<FileProbe> {
     if let Some((archive, entry)) = crate::split_archive_path(path) {
         let (size, _) = crate::archive::entry_size(&archive, &entry)?;
-        let head =
-            if size > crate::MAX_OPEN_SIZE { Vec::new() } else { crate::read_archive_entry(&archive, &entry)?.0 };
+        let head = crate::archive::read_archive_entry_limited(&archive, &entry, SNIFF_LEN as u64)?.0;
         return Ok(FileProbe { size, binary: looks_binary(&head), too_large: size > READ_ONLY_THRESHOLD });
     }
     let meta = fs::metadata(path)?;
