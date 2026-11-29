@@ -7,7 +7,7 @@ import {
   type ExecutorLaunch,
   type RunExecutorContribution,
 } from "@/workbench/contributions";
-import { allocationProfilerSupports, profilerSupports } from "./model";
+import { allocationProfilerSupports, liveObjectProfilerSupports, profilerSupports } from "./model";
 import { addSnapshot } from "./store";
 import { tx } from "@/platform/i18n";
 
@@ -140,7 +140,7 @@ const EXECUTORS: Record<
     label: (name) => tx`Profile '${name}' Live Objects`,
     action: "run.profileLiveObjects",
     order: 22,
-    supports: allocationProfilerSupports,
+    supports: liveObjectProfilerSupports,
   },
 };
 

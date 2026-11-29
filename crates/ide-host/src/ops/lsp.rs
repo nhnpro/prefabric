@@ -626,6 +626,9 @@ pub async fn lsp_virtual_document(host: &Host, window: &str, uri: String) -> Ide
     if uri.starts_with("git-revision:") {
         return crate::ops::vcs::revision_virtual_document(host, window, &uri, None).await;
     }
+    if uri.starts_with("dotnet-ilspy:") {
+        return crate::ops::dotnet_decompile::decompile_virtual_document(host, window, &uri).await;
+    }
     host.project(window)?.lsp.virtual_document(&uri).await
 }
 

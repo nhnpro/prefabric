@@ -118,7 +118,7 @@ pub enum ProfileSpec {
     /// `perf script -i <data>` output.
     Perf { perf: String, data: IpcPath, cwd: IpcPath, env: BTreeMap<String, String> },
     /// Speedscope JSON files (`*.speedscope.json` / `*.json`) written by `dotnet-trace`.
-    Speedscope { profiler: String, dir: IpcPath, base: IpcPath },
+    Speedscope { profiler: String, dir: IpcPath, base: IpcPath, mode: ProfileMode },
 }
 
 /// A command line that installs a missing profiler.
@@ -217,7 +217,7 @@ pub fn collect(spec: &ProfileSpec) -> IdeResult<Profile> {
             }
             Ok(b.finish("perf", "samples", ProfileMode::Cpu))
         }
-        ProfileSpec::Speedscope { profiler, dir, base } => {
+        ProfileSpec::Speedscope { profiler, dir, base, mode } => {
             let mut time_based = false;
             for f in files_with_ext(dir, "json") {
                 let text = std::fs::read_to_string(&f)?;
@@ -229,7 +229,8 @@ pub fn collect(spec: &ProfileSpec) -> IdeResult<Profile> {
             if b.is_empty() {
                 return Err(nothing_recorded(&format!("{profiler} recorded no samples")));
             }
-            Ok(b.finish(profiler, if time_based { "ms" } else { "samples" }, ProfileMode::Cpu))
+            let unit = if *mode == ProfileMode::Cpu && time_based { "ms" } else { "samples" };
+            Ok(b.finish(profiler, unit, *mode))
         }
     }
 }

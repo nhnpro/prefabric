@@ -39,17 +39,20 @@ fn append_env(config: &mut RunConfig, key: &str, value: &str) {
 
 /// How to run `config` under a sampling profiler. `out` is an existing empty
 /// directory for the profile. Probes tools: call from a blocking thread.
-/// Allocation modes exist for JVM programs only.
+/// Allocation profiling is available for JVM and .NET; live-object profiling for JVM.
 pub fn prepare(root: &Path, config: &RunConfig, out: &Path, mode: ProfileMode) -> ProfilePrepared {
     let dir = wrap::run_dir(root, config);
     let program = program_name(&config.command);
-    if mode != ProfileMode::Cpu && program != "java" {
-        return unsupported("Allocation profiling is available for JVM applications.");
+    if mode == ProfileMode::LiveObjects && program != "java" {
+        return unsupported("Live-object profiling is available for JVM applications.");
+    }
+    if mode == ProfileMode::Allocations && !matches!(program.as_str(), "java" | "dotnet") {
+        return unsupported("Allocation profiling is available for JVM and .NET applications.");
     }
     match program.as_str() {
         "node" | "npx" | "tsx" | "ts-node" | "npm" | "pnpm" | "yarn" => node(root, config, out),
         "java" => jvm(root, config, &dir, out, mode),
-        "dotnet" => dotnet(root, config, &dir, out),
+        "dotnet" => dotnet(root, config, &dir, out, mode),
         "cargo" => cargo(config, &dir, out),
         "bun" | "deno" => unsupported(format!("Profiling {program} programs is not supported.")),
         _ if config.kind == "native" => native(config, &dir, out),
@@ -276,7 +279,10 @@ fn find_dotnet_trace(root: &Path, config: &RunConfig, dir: &Path) -> Option<Path
     candidate.is_file().then_some(candidate)
 }
 
-fn dotnet(root: &Path, config: &RunConfig, dir: &Path, out: &Path) -> ProfilePrepared {
+/// GC keyword (`0x1`) at Verbose level (`5`): records .NET GCAllocationTick stacks.
+const DOTNET_ALLOC_PROVIDER: &str = "Microsoft-Windows-DotNETRuntime:0x1:5";
+
+fn dotnet(root: &Path, config: &RunConfig, dir: &Path, out: &Path, mode: ProfileMode) -> ProfilePrepared {
     let Some(trace) = find_dotnet_trace(root, config, dir) else {
         return ProfilePrepared::MissingTool {
             tool: s("dotnet-trace"),
@@ -289,21 +295,25 @@ fn dotnet(root: &Path, config: &RunConfig, dir: &Path, out: &Path) -> ProfilePre
             homepage: Some(DOTNET_TRACE_HOME.into()),
         };
     };
-    let mut args = vec![
-        s("collect"),
+    let mut args = vec![s("collect")];
+    if mode == ProfileMode::Allocations {
+        args.extend([s("--providers"), s(DOTNET_ALLOC_PROVIDER)]);
+    }
+    args.extend([
         s("--format"),
         s("Speedscope"),
         s("-o"),
         path(&out.join("profile.nettrace")),
         s("--"),
         config.command.clone(),
-    ];
+    ]);
     args.extend(config.args.iter().cloned());
     let launch = RunConfig { command: path(&trace), args, ..config.clone() };
     let spec = ProfileSpec::Speedscope {
         profiler: s("dotnet-trace"),
         dir: out.to_path_buf().into(),
         base: dir.to_path_buf().into(),
+        mode,
     };
     ready("dotnet-trace", launch, spec)
 }
@@ -567,10 +577,28 @@ mod tests {
                 assert_eq!(&launch.args[..3], ["collect", "--format", "Speedscope"]);
                 let dash = launch.args.iter().position(|a| a == "--").unwrap();
                 assert_eq!(&launch.args[dash + 1..], ["dotnet", "run", "--project", "App.csproj"]);
-                assert!(matches!(spec, ProfileSpec::Speedscope { profiler, .. } if profiler == "dotnet-trace"));
+                assert!(matches!(
+                    spec,
+                    ProfileSpec::Speedscope { profiler, mode: ProfileMode::Cpu, .. } if profiler == "dotnet-trace"
+                ));
             }
             other => panic!("{other:?}"),
         }
+
+        match prepare(dir.path(), &c, dir.path(), ProfileMode::Allocations) {
+            ProfilePrepared::Ready { launch, spec, .. } => {
+                assert_eq!(
+                    &launch.args[..5],
+                    ["collect", "--providers", DOTNET_ALLOC_PROVIDER, "--format", "Speedscope"]
+                );
+                assert!(matches!(spec, ProfileSpec::Speedscope { mode: ProfileMode::Allocations, .. }));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(
+            prepare(dir.path(), &c, dir.path(), ProfileMode::LiveObjects),
+            ProfilePrepared::Unsupported { .. }
+        ));
     }
 
     #[test]
