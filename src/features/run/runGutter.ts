@@ -202,9 +202,11 @@ const testStatesChanged = StateEffect.define<null>();
 
 const DEBOUNCE = 350;
 
+const MAX_RUN_GUTTER_LENGTH = 2 * 1024 * 1024;
+
 export function runGutter(ctx: EditorDocContext): Extension {
   const path = ctx.path;
-  if (!useProject.getState().project?.root || isVirtualUri(path) || !hasGutterTargets(path)) return [];
+  if (ctx.large || !useProject.getState().project?.root || isVirtualUri(path) || !hasGutterTargets(path)) return [];
   if (/\.go$/.test(path))
     void loadGoModules(useProject.getState().project?.root ?? null, useRun.getState().configs).catch(() => {});
   const detect = (text: string) => fileTargets({ ...projectContext(), path }, text);
@@ -234,13 +236,15 @@ export function runGutter(ctx: EditorDocContext): Extension {
         clearTimeout(this.timer);
         this.timer = setTimeout(() => {
           const view = this.view;
-          const found = place(view.state, detect(view.state.doc.toString()));
+          if (view.state.doc.length > MAX_RUN_GUTTER_LENGTH) return;
+          const text = view.state.doc.toString();
+          const found = place(view.state, detect(text));
           const cur = view.state.field(targetsField);
           const same =
             cur.length === found.length &&
             cur.every((t, i) => t.pos === found[i]!.pos && t.name === found[i]!.name && t.kind === found[i]!.kind);
           if (!same) view.dispatch({ effects: setTargets.of(found) });
-          this.resolveInherited(view.state.doc.toString());
+          if (path.endsWith(".java")) this.resolveInherited(text);
         }, delay);
       }
       /** Classes that may inherit a `main`: ask the language server, then redraw if one does. */

@@ -248,6 +248,8 @@ export class DocModel {
   language: LanguageSupport | null;
   /** Too large for language support (no CodeMirror language, backend highlighting only). */
   private large: boolean;
+  /** Flagged `large` by the backend (backend skips LSP, folding, outline, and tree-sitter highlights). */
+  private backendLarge: boolean;
   /** The backend's mode for this file over its language's (an Angular project's templates). */
   private ownUiMode: string | null;
   lastFocused: EditorSlot | null = null;
@@ -274,7 +276,8 @@ export class DocModel {
     this.info = languageInfo(info.language);
     this.editorconfig = info.editorconfig ?? null;
     // `large`: the backend skips LSP and syntax trees for it; heavy UI features follow.
-    const large = !!info.large || info.text.length > HEAVY_LIMIT;
+    this.backendLarge = !!info.large;
+    const large = this.backendLarge || info.text.length > HEAVY_LIMIT;
     this.large = large;
     // The document's own mode (an Angular project's templates) wins over the language's.
     this.ownUiMode = info.uiMode ?? null;
@@ -367,6 +370,10 @@ export class DocModel {
     this.setMeta({ dirty: false });
   }
 
+  get isLarge(): boolean {
+    return this.large;
+  }
+
   ctx(): EditorDocContext {
     return {
       doc: this.doc,
@@ -374,6 +381,7 @@ export class DocModel {
       language: this.meta.language,
       uiMode: this.meta.uiMode,
       readOnly: this.meta.readOnly,
+      ...(this.large ? { large: true } : {}),
       ...(this.virtual ? { virtual: true } : {}),
     };
   }
@@ -618,7 +626,7 @@ export class DocModel {
   // --- background refresh (folding ranges, outline) -------------------------
 
   scheduleRefresh(delay = REFRESH_DELAY) {
-    if (this.meta.banner === "binary" || this.meta.banner === "tooLarge") return;
+    if (this.backendLarge || this.meta.banner === "binary" || this.meta.banner === "tooLarge") return;
     clearTimeout(this.refreshTimer);
     this.refreshTimer = setTimeout(() => void this.refresh(), delay);
   }

@@ -8,7 +8,7 @@ import { StateEffect, type EditorState } from "@codemirror/state";
 import { Decoration, ViewPlugin, type DecorationSet, type EditorView, type ViewUpdate } from "@codemirror/view";
 import { SearchCursor, getSearchQuery } from "@codemirror/search";
 import { create } from "zustand";
-import { registerEditorContribution, useEditorRegistry } from "@/editor/api";
+import { onEditorEvent, registerEditorContribution, useEditorRegistry } from "@/editor/api";
 import { MAX_COUNT, findExcluded, findOpen, findScope } from "@/editor/core/cm/find";
 import { fontZoom, resetConfiguredEditorsFontZoom, stepConfiguredEditorsFontZoom } from "@/editor/core/cm/prefs";
 import { editorPrefs } from "@/platform/editorSettings";
@@ -89,8 +89,20 @@ export function publishPreviewSelection(path: string, previewSelection: string) 
   publish(path, { previewSelection });
 }
 
+const MAX_MARKDOWN_LIVE_LENGTH = 2 * 1024 * 1024;
+
+function evictLiveMarkdown(path: string) {
+  if (!(path in useLiveMarkdown.getState())) return;
+  useLiveMarkdown.setState((s) => {
+    if (!(path in s)) return s;
+    const next = { ...s };
+    delete next[path];
+    return next;
+  }, true);
+}
+
 function findStateOf(state: EditorState): LiveMarkdownFind | null {
-  if (!state.field(findOpen, false)) return null;
+  if (!state.field(findOpen, false) || state.doc.length > MAX_MARKDOWN_LIVE_LENGTH) return null;
   const query = getSearchQuery(state);
   if (!query.valid) return null;
   const main = state.selection.main;
@@ -178,12 +190,14 @@ function livePlugin(path: string) {
         const current = useLiveMarkdown.getState()[path];
         this.previewSel = current?.previewSelection ?? "";
         this.decorations = previewSelectionDecorations(view, this.previewSel);
-        publish(path, {
-          text: view.state.doc.toString(),
-          fontZoom: view.state.field(fontZoom, false) ?? 0,
-          find: findStateOf(view.state),
-          editorSelection: editorSelectionOf(view.state),
-        });
+        if (view.state.doc.length <= MAX_MARKDOWN_LIVE_LENGTH) {
+          publish(path, {
+            text: view.state.doc.toString(),
+            fontZoom: view.state.field(fontZoom, false) ?? 0,
+            find: findStateOf(view.state),
+            editorSelection: editorSelectionOf(view.state),
+          });
+        }
         view.scrollDOM.addEventListener("scroll", this.onScroll, { passive: true });
         this.unsubscribe = useLiveMarkdown.subscribe((s) => {
           const next = s[path]?.previewSelection ?? "";
@@ -249,7 +263,13 @@ function livePlugin(path: string) {
           return;
         }
         clearTimeout(this.timer);
-        this.timer = setTimeout(() => publish(path, { text: this.view.state.doc.toString() }), TEXT_DELAY);
+        if (u.state.doc.length <= MAX_MARKDOWN_LIVE_LENGTH) {
+          this.timer = setTimeout(() => {
+            if (this.view.state.doc.length <= MAX_MARKDOWN_LIVE_LENGTH) {
+              publish(path, { text: this.view.state.doc.toString() });
+            }
+          }, TEXT_DELAY);
+        }
       }
 
       destroy() {
@@ -258,7 +278,9 @@ function livePlugin(path: string) {
         this.unsubscribe();
         this.view.scrollDOM.removeEventListener("scroll", this.onScroll);
         // Flush the latest edit for a preview that outlives this view.
-        publish(path, { text: this.view.state.doc.toString() });
+        if (this.view.state.doc.length <= MAX_MARKDOWN_LIVE_LENGTH) {
+          publish(path, { text: this.view.state.doc.toString() });
+        }
       }
     },
     { decorations: (v) => v.decorations },
@@ -266,9 +288,16 @@ function livePlugin(path: string) {
 }
 
 export function registerMarkdownLiveSource(): () => void {
-  return registerEditorContribution({
+  const offContrib = registerEditorContribution({
     id: "viewers.markdownLive",
     // The document's language: contributions are rebuilt when File Types change it.
-    extensions: (ctx) => (!ctx.virtual && ctx.language === "markdown" ? [livePlugin(ctx.path)] : []),
+    extensions: (ctx) => (!ctx.virtual && !ctx.large && ctx.language === "markdown" ? [livePlugin(ctx.path)] : []),
   });
+  const offEvents = onEditorEvent((e) => {
+    if (e.type === "docClosed") evictLiveMarkdown(e.path);
+  });
+  return () => {
+    offContrib();
+    offEvents();
+  };
 }

@@ -370,17 +370,20 @@ export function richTextHtml(view: EditorView, from: number, to: number): string
   return `<pre style="font-family:${cs.fontFamily.replace(/"/g, "'")};font-size:${cs.fontSize};color:${cs.color};background:${bg}">${html}</pre>`;
 }
 
+const MAX_RICH_COPY_CHARS = 256 * 1024;
+
 const richCopy = EditorView.domEventHandlers({
   copy(e, view) {
     const sel = view.state.selection;
     if (sel.ranges.length !== 1 || sel.main.empty || !e.clipboardData) return false;
     const { from, to } = sel.main;
+    if (to - from > MAX_RICH_COPY_CHARS) return false;
     const text = view.state.sliceDoc(from, to);
     if (filterCopiedText(view.state, text) !== text) return false;
     try {
       const html = richTextHtml(view, from, to);
       e.clipboardData.clearData();
-      e.clipboardData.setData("text/plain", view.state.sliceDoc(from, to));
+      e.clipboardData.setData("text/plain", text);
       e.clipboardData.setData("text/html", html);
       e.preventDefault();
       return true;

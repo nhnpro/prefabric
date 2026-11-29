@@ -20,12 +20,17 @@ const cache = new WeakMap<Text, MapperSql | null>();
 /** The file's data source (and so its dialect) changed: colour the statements again. */
 const recolour = StateEffect.define<null>();
 
+const MAX_MAPPER_LENGTH = 2 * 1024 * 1024;
+
 /** The SQL of the mapper in `doc` (null when it is no mapper), computed once per document version. */
 function mapperOf(doc: Text): MapperSql | null {
   let sql = cache.get(doc);
   if (sql === undefined) {
-    const text = doc.toString();
-    sql = isMapper(text) ? mapperSql(text) : null;
+    if (doc.length > MAX_MAPPER_LENGTH || !isMapper(doc.sliceString(0, Math.min(doc.length, 4000)))) {
+      sql = null;
+    } else {
+      sql = mapperSql(doc.toString());
+    }
     cache.set(doc, sql);
   }
   return sql;

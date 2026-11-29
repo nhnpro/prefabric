@@ -125,8 +125,10 @@ function tabTarget(tabId: string): FindTarget {
       results(options) {
         const slot = editorController().slotFor(tabId);
         if (!slot) return null;
-        const state = slot.currentState();
-        const scope = state.field(findScope, false) ?? { from: 0, to: state.doc.length };
+        const initialState = slot.currentState();
+        const hadScope = !!initialState.field(findScope, false);
+        const scope = initialState.field(findScope, false) ?? { from: 0, to: initialState.doc.length };
+        const fallbackMatches = findResultLines(initialState, options, scope);
         const path = slot.ctx.path;
         const root = useProject.getState().project?.root;
         return {
@@ -143,17 +145,21 @@ function tabTarget(tabId: string): FindTarget {
             maxMatches: 0,
           },
           read: () => {
-            const current = slot.disposed ? state : slot.currentState();
+            const liveSlot = editorController().slotFor(tabId);
+            const matches =
+              !liveSlot || liveSlot.disposed
+                ? fallbackMatches
+                : findResultLines(
+                    liveSlot.currentState(),
+                    options,
+                    hadScope
+                      ? (liveSlot.currentState().field(findScope, false) ?? scope)
+                      : { from: 0, to: liveSlot.currentState().doc.length },
+                  );
             return {
               path,
               relPath: root ? relativePath(root, path) : path,
-              matches: findResultLines(
-                current,
-                options,
-                state.field(findScope, false)
-                  ? (current.field(findScope, false) ?? scope)
-                  : { from: 0, to: current.doc.length },
-              ),
+              matches,
             };
           },
         };

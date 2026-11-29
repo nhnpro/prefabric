@@ -42,8 +42,8 @@ import { isVirtualUri } from "@/platform/virtualDocs";
 import { cornerInset } from "@/editor/core/cm/cornerInset";
 export { iconAreaSource, mapLineStart, type IconAreaSource } from "@/editor/core/cm/iconArea";
 
-/** Documents above this size (UTF-16 units) skip per-line decorations. */
-export const HEAVY_LIMIT = 8_000_000;
+/** Documents above this size (UTF-16 units) skip per-line decorations (aligned with backend 5 MiB LARGE_FILE_THRESHOLD). */
+export const HEAVY_LIMIT = 5 * 1024 * 1024;
 
 export interface EditorDocContext {
   doc: number;
@@ -53,6 +53,8 @@ export interface EditorDocContext {
   /** `@codemirror/language-data` name, e.g. `Rust`, if any. */
   uiMode: string | null;
   readOnly: boolean;
+  /** True when the file exceeds the large-file threshold (LSP, syntax trees, and heavy per-file scans are disabled). */
+  large?: boolean;
   /**
    * A read-only virtual document (library class contents from a language
    * server); `path` is then its URI, not a file: skip file-based features

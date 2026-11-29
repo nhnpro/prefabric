@@ -52,6 +52,7 @@ import {
 } from "@/editor/refactor";
 
 export function lspExtensions(ctx: EditorDocContext): Extension[] {
+  if (ctx.large) return [lspDoc.of(ctx)];
   return [
     lspDoc.of(ctx),
     serverCodeLenses(ctx),

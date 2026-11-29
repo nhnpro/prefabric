@@ -149,6 +149,7 @@ class EventFunctionsPlugin {
     this.skipped = false;
     const gen = ++this.generation;
     const doc = this.view.state.doc;
+    if (doc.length > 2 * 1024 * 1024) return;
     try {
       const found = await eventFunctions(this.path, doc.toString(), this.deps);
       if (gen !== this.generation || this.view.state.doc !== doc) return;

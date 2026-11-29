@@ -181,8 +181,11 @@ const marksField = StateField.define<Mark[]>({
   },
 });
 
+const MAX_SPRING_SCAN_LENGTH = 2 * 1024 * 1024;
+
 function computeMarks(state: EditorState): Mark[] {
   const doc = state.doc;
+  if (doc.length > MAX_SPRING_SCAN_LENGTH) return [];
   const marks: Mark[] = [];
   const lineStart = (offset: number) => doc.lineAt(Math.min(offset, doc.length)).from;
   for (const c of controllersIn(doc.toString())) {
@@ -229,7 +232,7 @@ class SpringMarker extends GutterMarker {
 const DEBOUNCE = 400;
 
 export function springEditorExtension(ctx: EditorDocContext): Extension {
-  if (!SPRING_LANGUAGES.has(ctx.language) || ctx.virtual || isVirtualUri(ctx.path)) return [];
+  if (ctx.large || !SPRING_LANGUAGES.has(ctx.language) || ctx.virtual || isVirtualUri(ctx.path)) return [];
   const path = ctx.path;
   const detector = ViewPlugin.fromClass(
     class {
@@ -250,7 +253,7 @@ export function springEditorExtension(ctx: EditorDocContext): Extension {
             cur.every((m, i) => m.pos === found[i]!.pos && m.offset === found[i]!.offset && m.key === found[i]!.key);
           if (!same) this.view.dispatch({ effects: setMarks.of(found) });
           // Paths built from other classes' constants: load those classes, then mark again.
-          if (found.length) {
+          if (found.length && this.view.state.doc.length <= MAX_SPRING_SCAN_LENGTH) {
             const pool = constantPool();
             void pool.load([parseSource(this.view.state.doc.toString())]).then((loaded) => {
               if (loaded && pool === constantPool() && !this.destroyed) this.schedule(0);

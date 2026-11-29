@@ -554,7 +554,16 @@ const hovered = StateField.define<number | null>({
  * end. Those that would render to nothing are left out: they get no icon, and a file of
  * only those no column.
  */
+/** Files above these thresholds skip passive doc-comment scanning to keep open and editing instant. */
+const MAX_RENDERED_DOCS_LENGTH = 1_000_000;
+const MAX_RENDERED_DOCS_LINES = 25_000;
+
+function tooLargeForRenderedDocs(state: EditorState): boolean {
+  return state.doc.length > MAX_RENDERED_DOCS_LENGTH || state.doc.lines > MAX_RENDERED_DOCS_LINES;
+}
+
 function placeComments(state: EditorState): PlacedComment[] {
+  if (tooLargeForRenderedDocs(state)) return [];
   return docComments(state)
     .filter((c) => hasContentCached(c.style, c.text))
     .map((c) => ({
@@ -595,6 +604,7 @@ const deferredScanner = ViewPlugin.fromClass(
     timer: ReturnType<typeof setTimeout> | null = null;
     constructor(readonly view: EditorView) {}
     update(update: ViewUpdate) {
+      if (tooLargeForRenderedDocs(update.state)) return this.cancel();
       if (!update.docChanged && syntaxTree(update.startState) === syntaxTree(update.state)) return;
       // Rendering and up to date: the view was just built, nothing is waiting.
       if (active(update.state) && !update.state.field(docsField).stale) return this.cancel();
@@ -602,6 +612,7 @@ const deferredScanner = ViewPlugin.fromClass(
       this.timer = setTimeout(() => {
         this.timer = null;
         const { state } = this.view;
+        if (tooLargeForRenderedDocs(state)) return;
         if (!active(state)) this.view.dispatch({ effects: setPassive.of(placeComments(state)) });
         else if (state.field(docsField).stale) this.view.dispatch({ effects: rescanDocs.of(null) });
       }, RESCAN_DELAY);

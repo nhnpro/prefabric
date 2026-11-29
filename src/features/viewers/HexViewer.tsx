@@ -29,6 +29,8 @@ import { tx } from "@/platform/i18n";
 
 const ROW_H = 20;
 const COLUMNS = Array.from({ length: BYTES_PER_ROW }, (_, i) => i);
+/** Keep at most 128 pages (~8 MiB) in memory while scrolling very large binary files. */
+const MAX_CACHED_PAGES = 128;
 
 export function HexViewer({ input }: { input: EditorInput }) {
   const path = input.path!;
@@ -66,7 +68,18 @@ export function HexViewer({ input }: { input: EditorInput }) {
       call(commands.fsReadRange(path, page * PAGE_SIZE, PAGE_SIZE))
         .then((r) => {
           const bytes = decodeBase64(r.data);
-          setPages((prev) => new Map(prev).set(page, bytes));
+          setPages((prev) => {
+            const next = new Map(prev);
+            next.delete(page);
+            next.set(page, bytes);
+            while (next.size > MAX_CACHED_PAGES) {
+              const oldest = next.keys().next().value;
+              if (oldest === undefined) break;
+              next.delete(oldest);
+              requested.current.delete(oldest);
+            }
+            return next;
+          });
           setTotal(r.total);
         })
         .catch((e: unknown) => {

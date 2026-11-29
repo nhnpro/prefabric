@@ -511,24 +511,46 @@ export function excludeCurrent(view: EditorView): boolean {
   return true;
 }
 
+const MAX_FIND_RESULT_MATCHES = 20_000;
+const MAX_RESULT_LINE_CHARS = 2_000;
+
 /** Result lines from the same query, scope and syntax filters used by the bar. */
 export function findResultLines(state: EditorState, options: FindOptions, scope = scopeOf(state)) {
   const query = makeQuery(options);
   const lines = new Map<number, LineMatch>();
   if (!query.valid) return [];
   const cursor = query.getCursor(state, Math.min(scope.from, state.doc.length), Math.min(scope.to, state.doc.length));
+  let matchCount = 0;
   for (let r = cursor.next(); !r.done; r = cursor.next()) {
+    if (++matchCount > MAX_FIND_RESULT_MATCHES) break;
     const { from, to } = r.value;
     const first = state.doc.lineAt(from);
     const last = state.doc.lineAt(Math.max(from, to - 1));
     for (let number = first.number; number <= last.number; number++) {
       const line = state.doc.line(number);
+      const matchStart = Math.max(from, line.from) - line.from;
+      const matchEnd = Math.min(to, line.to) - line.from;
       let result = lines.get(number);
       if (!result) {
-        result = { line: number - 1, text: line.text, textOffset: 0, ranges: [] };
+        if (line.length > MAX_RESULT_LINE_CHARS) {
+          const offset = Math.max(0, matchStart - 120);
+          const sliceEnd = Math.min(line.length, offset + MAX_RESULT_LINE_CHARS);
+          result = {
+            line: number - 1,
+            text: state.doc.sliceString(line.from + offset, line.from + sliceEnd),
+            textOffset: offset,
+            ranges: [],
+          };
+        } else {
+          result = { line: number - 1, text: line.text, textOffset: 0, ranges: [] };
+        }
         lines.set(number, result);
       }
-      result.ranges.push([Math.max(from, line.from) - line.from, Math.min(to, line.to) - line.from]);
+      const relStart = matchStart - result.textOffset;
+      const relEnd = matchEnd - result.textOffset;
+      if (relStart >= 0 && relEnd <= result.text.length) {
+        result.ranges.push([relStart, relEnd]);
+      }
     }
   }
   return [...lines.values()];

@@ -604,6 +604,7 @@ class UnityPerformancePlugin {
     this.skipped = false;
     const gen = ++this.generation;
     const doc = this.view.state.doc;
+    if (doc.length > 2 * 1024 * 1024) return;
     const docId = this.docId;
     const probe: IncomingCallersProbe | undefined =
       docId !== null && docId >= 0
