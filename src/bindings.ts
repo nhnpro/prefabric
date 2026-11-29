@@ -10428,7 +10428,7 @@ export type ProfileSpec =
 /**  `perf script -i <data>` output. */
 { kind: "perf"; perf: string; data: IpcPath; cwd: IpcPath; env: { [key in string]: string } } | 
 /**  Speedscope JSON files (`*.speedscope.json` / `*.json`) written by `dotnet-trace`. */
-{ kind: "speedscope"; profiler: string; dir: IpcPath; base: IpcPath };
+{ kind: "speedscope"; profiler: string; dir: IpcPath; base: IpcPath; mode: ProfileMode };
 
 /**  A command line that installs a missing profiler. */
 export type ProfilerInstall = {

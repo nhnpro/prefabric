@@ -50,6 +50,8 @@ describe("coverageSupports", () => {
     expect(coverageSupports(cfg("cargo", ["build"]))).toBe(false);
     expect(coverageSupports(cfg("go", ["test", "./..."]))).toBe(true);
     expect(coverageSupports(cfg("go", ["run", "."]))).toBe(false);
+    expect(coverageSupports(cfg("dotnet", ["test"]))).toBe(true);
+    expect(coverageSupports(cfg("dotnet", ["run"]))).toBe(false);
     expect(coverageSupports(cfg("./mvnw", ["test", "-Dtest=A"]))).toBe(true);
     expect(coverageSupports(cfg("gradlew.bat", [":app:test"]))).toBe(true);
     expect(coverageSupports(cfg("mvn", ["package"]))).toBe(false);

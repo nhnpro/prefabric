@@ -58,6 +58,21 @@ export function virtualParent(uri: string): string {
   return i > base.indexOf("://") + 2 ? base.slice(0, i) : base;
 }
 
+/** A .NET assembly decompiled by ilspycmd: `dotnet-ilspy:<hex of its JSON>/<name>`. */
+export function dotnetDecompileOf(uri: string): { path: string; il: boolean; type?: string } | null {
+  const hex = /^dotnet-ilspy:([0-9a-fA-F]+)\//.exec(uri)?.[1];
+  if (!hex || hex.length % 2) return null;
+  try {
+    const bytes = Uint8Array.from(hex.match(/../g)!, (h) => parseInt(h, 16));
+    const v = JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>;
+    return typeof v.path === "string"
+      ? { path: v.path, il: Boolean(v.il), ...(typeof v.type === "string" ? { type: v.type } : {}) }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Short human location of a virtual document, e.g. `spring-boot-4.1.1.jar › org.springframework.boot`
  * for `jdt://contents/spring-boot-4.1.1.jar/org.springframework.boot/SpringApplication.class?=…`.
@@ -66,6 +81,11 @@ export function virtualContainer(uri: string): string {
   // `c74989a1 › web › src`: the revision, then the file's folders.
   const revision = gitRevisionOf(uri);
   if (revision) return [revision.revision.slice(0, 8), ...revision.path.split("/").slice(0, -1)].join(" › ");
+  const decompiled = dotnetDecompileOf(uri);
+  if (decompiled) {
+    const file = decompiled.path.replaceAll("\\", "/").split("/").pop() ?? decompiled.path;
+    return `${file} · ${decompiled.il ? "IL" : "C#"}`;
+  }
   const scheme = uri.slice(0, uri.indexOf(":"));
   // `jar:///…/spring-boot-3.5.16.jar!/org/springframework/boot/X.class` → `spring-boot-3.5.16.jar › org.springframework.boot`
   const jar = scheme === "jar" ? /^jar:(?:file:)?(?:\/\/)?(.*?)!\/(.*)$/.exec(uri.split(/[?#]/)[0]!) : null;

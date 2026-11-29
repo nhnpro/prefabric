@@ -1,6 +1,7 @@
 import { registerActions } from "@/platform/actions";
 import { useProject } from "@/platform/project";
 import { registerToolWindow, toolWindowService } from "@/workbench/contributions";
+import { decompileActions, decompileMenus } from "./decompile";
 import { DotnetView } from "./DotnetView";
 import {
   buildDotnet,
@@ -112,13 +113,16 @@ export function activate() {
       when: "projectOpen",
       run: () => installTrx(),
     },
+    ...decompileActions(),
   ]);
+  const offMenus = decompileMenus();
   const offProject = useProject.subscribe((s, old) => {
     if (s.project?.root !== old.project?.root) resetDotnet();
   });
   return () => {
     resetDotnet();
     offProject();
+    offMenus();
     offActions();
     offWindow();
   };

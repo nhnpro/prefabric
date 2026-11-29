@@ -9443,5 +9443,7 @@
   "Replace with CompareTag(...)": "替换为 CompareTag(...)",
   "Extract Shader.PropertyToID field": "提取 Shader.PropertyToID 字段",
   "Extract Animator.StringToHash field": "提取 Animator.StringToHash 字段",
-  "Cache Camera.main in Awake()": "在 Awake() 中缓存 Camera.main"
+  "Cache Camera.main in Awake()": "在 Awake() 中缓存 Camera.main",
+  "Decompile .NET Assembly (C#)": "反编译 .NET 程序集 (C#)",
+  "Show .NET Assembly IL": "显示 .NET 程序集 IL"
 }

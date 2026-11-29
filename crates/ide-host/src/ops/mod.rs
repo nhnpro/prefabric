@@ -14,6 +14,7 @@ pub mod dependencies;
 pub mod deploy;
 pub mod doc;
 pub mod docker;
+pub mod dotnet_decompile;
 pub mod env;
 pub mod flutter;
 pub mod fs;

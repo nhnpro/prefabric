@@ -3100,5 +3100,7 @@
   "Replace with CompareTag(...)": "Replace with CompareTag(...)",
   "Extract Shader.PropertyToID field": "Extract Shader.PropertyToID field",
   "Extract Animator.StringToHash field": "Extract Animator.StringToHash field",
-  "Cache Camera.main in Awake()": "Cache Camera.main in Awake()"
+  "Cache Camera.main in Awake()": "Cache Camera.main in Awake()",
+  "Decompile .NET Assembly (C#)": "Decompile .NET Assembly (C#)",
+  "Show .NET Assembly IL": "Show .NET Assembly IL"
 }

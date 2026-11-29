@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Profile, RunConfig } from "@/platform/ipc";
 import {
   allocationProfilerSupports,
+  liveObjectProfilerSupports,
   colorSlot,
   flameLayout,
   flameStep,
@@ -52,6 +53,7 @@ describe("profiler model", () => {
   it("knows which configurations can be profiled", () => {
     expect(profilerSupports(cfg("node", ["a.js"]), false)).toBe(true);
     expect(profilerSupports(cfg("java", ["-cp", "x", "A"], "application"), false)).toBe(true);
+    expect(profilerSupports(cfg("dotnet", ["run"]), false)).toBe(true);
     expect(profilerSupports(cfg(".venv/bin/python", ["main.py"]), false)).toBe(true);
     expect(profilerSupports(cfg("cargo", ["run"]), false)).toBe(false);
     expect(profilerSupports(cfg("cargo", ["run"]), true)).toBe(true);
@@ -59,11 +61,14 @@ describe("profiler model", () => {
     expect(profilerSupports(cfg("make", []), true)).toBe(false);
   });
 
-  it("offers allocation profiling only for JVM programs", () => {
+  it("offers allocation profiling for JVM and .NET, live objects for JVM only", () => {
     expect(allocationProfilerSupports(cfg("java", ["-cp", "x", "A"]))).toBe(true);
     expect(allocationProfilerSupports(cfg("/opt/jdk/bin/java", ["-jar", "a.jar"]))).toBe(true);
+    expect(allocationProfilerSupports(cfg("dotnet", ["run"]))).toBe(true);
     expect(allocationProfilerSupports(cfg("node", ["a.js"]))).toBe(false);
     expect(allocationProfilerSupports(cfg("python", ["main.py"]))).toBe(false);
+    expect(liveObjectProfilerSupports(cfg("java", ["-cp", "x", "A"]))).toBe(true);
+    expect(liveObjectProfilerSupports(cfg("dotnet", ["run"]))).toBe(false);
   });
 
   it("formats byte weights with the Memory view's rounding", () => {

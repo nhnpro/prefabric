@@ -6,19 +6,25 @@ function programName(command: string): string {
   return name.replace(/\.(exe|cmd|bat)$/i, "");
 }
 
-/** Whether async-profiler's allocation and live-object modes apply: JVM programs only. */
+/** Whether allocation profiling applies: JVM (async-profiler) and .NET (dotnet-trace). */
 export function allocationProfilerSupports(config: Pick<RunConfig, "command">): boolean {
+  const program = programName(config.command);
+  return program === "java" || program === "dotnet";
+}
+
+/** Whether live-object heap profiling applies: JVM programs only. */
+export function liveObjectProfilerSupports(config: Pick<RunConfig, "command">): boolean {
   return programName(config.command) === "java";
 }
 
 /**
  * Whether a profiler is known for `config` (cheap; the backend decides for real):
- * Node.js programs and npm scripts, Python, JVM applications, and on Linux native
- * programs and `cargo run`.
+ * Node.js programs and npm scripts, Python, JVM applications, .NET applications,
+ * and on Linux native programs and `cargo run`.
  */
 export function profilerSupports(config: Pick<RunConfig, "command" | "args" | "kind">, linux = isLinux()): boolean {
   const program = programName(config.command);
-  if (["node", "npx", "tsx", "ts-node", "npm", "pnpm", "yarn", "java"].includes(program)) return true;
+  if (["node", "npx", "tsx", "ts-node", "npm", "pnpm", "yarn", "java", "dotnet"].includes(program)) return true;
   if (program === "cargo") return linux && config.args.find((a) => !a.startsWith("+")) === "run";
   if (config.kind === "native") return linux;
   return (
