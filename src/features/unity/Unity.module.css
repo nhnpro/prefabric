@@ -48,3 +48,24 @@
   font-size: var(--fs-small, 11px);
   color: var(--fg-muted);
 }
+
+.hotPathFixBtn {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+  padding: var(--space-0-5) var(--space-2);
+  font-family: var(--font-ui);
+  font-size: var(--fs-ui);
+  color: var(--link);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  cursor: pointer;
+}
+
+.hotPathFixBtn:hover {
+  color: var(--link-hover);
+  background: var(--bg-hover);
+}

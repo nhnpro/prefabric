@@ -27,14 +27,17 @@ import {
 } from "@codemirror/view";
 import { iconAreaSource, mapLineStart, shownAgain } from "@/editor/api";
 import { tx } from "@/platform/i18n";
+import { call, commands, nextRequestId, type DocId, type Pos } from "@/platform/ipc";
 import { iconMarkup } from "@/ui";
 import markerStyles from "@/editor/navigation/LineMarkers.module.css";
 import { unityBaseOf, type UnityDeps } from "./bases";
 import { classes, codeOnly, type ClassInfo } from "./csharp";
 import { unityTypeNames } from "./messages";
+import { applyUnityQuickFix, unityQuickFixFor } from "./quickFixes";
 import styles from "./Unity.module.css";
 
 const DEBOUNCE_MS = 450;
+const MAX_CROSSFILE_PROBES = 10;
 
 /** Unity event functions invoked per frame, per physics tick, or per render/GUI pass. */
 export const HOT_PATH_ROOTS: ReadonlySet<string> = new Set([
@@ -291,30 +294,85 @@ function directCallees(bodyCode: string, classMethodNames: ReadonlySet<string>):
   return [...callees];
 }
 
-/** Pure analysis of a C# file's Unity classes, given a predicate/resolver for whether a class is a Unity type. */
-export async function analyzeUnityHotPaths(path: string, text: string, deps: UnityDeps): Promise<HotPathAnalysis> {
+export interface IncomingCaller {
+  name: string;
+  detail?: string | null;
+}
+
+export type IncomingCallersProbe = (pos: Pos) => Promise<readonly IncomingCaller[]>;
+
+function posOfOffset(text: string, offset: number): Pos {
+  let line = 0;
+  let lineStart = 0;
+  for (let i = 0; i < offset && i < text.length; i++) {
+    if (text[i] === "\n") {
+      line++;
+      lineStart = i + 1;
+    }
+  }
+  return { line, col: offset - lineStart };
+}
+
+/** Extracts the simple method name from an LSP CallHierarchy item (`Player.Update()` → `Update`). */
+function callerSimpleName(name: string): string {
+  const head = name.split("(")[0]!.trim();
+  const tail = head.split(".").pop() ?? head;
+  return tail.replace(/<.*$/, "").trim();
+}
+
+/** Pure analysis of a C# file's Unity classes (and optionally cross-file callers via LSP Call Hierarchy). */
+export async function analyzeUnityHotPaths(
+  path: string,
+  text: string,
+  deps: UnityDeps,
+  incomingCallers?: IncomingCallersProbe,
+): Promise<HotPathAnalysis> {
   const data = await deps.data();
   if (!data) return { transitiveMethods: [], issues: [] };
   const unityTypes = unityTypeNames(data);
   const code = codeOnly(text);
   const transitiveMethods: HotPathMethod[] = [];
   const issues: HotPathIssue[] = [];
+  let probesLeft = MAX_CROSSFILE_PROBES;
 
   for (const cls of classes(text)) {
     const methods = methodBodies(text, cls);
     if (!methods.length) continue;
     const base = await unityBaseOf(path, text, cls, unityTypes, deps);
-    if (!base) continue;
 
-    // Fast path: skip call-graph construction when the class declares no per-frame Unity callback.
     const chainByName = new Map<string, string[]>();
     const queue: string[] = [];
-    for (const m of methods) {
-      if (HOT_PATH_ROOTS.has(m.name) && !chainByName.has(m.name)) {
-        chainByName.set(m.name, [m.name]);
-        queue.push(m.name);
+    if (base) {
+      for (const m of methods) {
+        if (HOT_PATH_ROOTS.has(m.name) && !chainByName.has(m.name)) {
+          chainByName.set(m.name, [m.name]);
+          queue.push(m.name);
+        }
       }
     }
+
+    // Cross-file propagation: check whether methods in this class are called from a Unity per-frame callback elsewhere.
+    if (incomingCallers && probesLeft > 0) {
+      for (const m of methods) {
+        if (chainByName.has(m.name) || probesLeft <= 0) continue;
+        probesLeft--;
+        try {
+          const callers = await incomingCallers(posOfOffset(text, m.nameAt));
+          const hotCaller = callers.find((c) => HOT_PATH_ROOTS.has(callerSimpleName(c.name)));
+          if (hotCaller) {
+            const callerLabel = hotCaller.detail
+              ? `${hotCaller.detail}.${callerSimpleName(hotCaller.name)}`
+              : hotCaller.name.split("(")[0]!.trim();
+            chainByName.set(m.name, [callerLabel, m.name]);
+            queue.push(m.name);
+          }
+        } catch {
+          // LSP server may still be warming up or not support call hierarchy.
+        }
+      }
+    }
+
+    // Fast path: skip call-graph construction when the class has no hot-path entry points.
     if (!queue.length) continue;
 
     // Build intra-class adjacency list: caller name -> callee names.
@@ -332,7 +390,7 @@ export async function analyzeUnityHotPaths(path: string, text: string, deps: Uni
       }
     }
 
-    // BFS from every per-frame Unity callback in this class.
+    // BFS from every hot-path entry point in this class.
     while (queue.length > 0) {
       const cur = queue.shift()!;
       const chain = chainByName.get(cur)!;
@@ -461,10 +519,16 @@ const hotPathColumn: Extension = iconAreaSource.of({
     ),
 });
 
+/** Returns the active Unity hot-path issues in `view` (empty when the extension is not mounted). */
+export function issuesInView(view: EditorView): readonly HotPathIssue[] {
+  return view.state.field(perfField, false)?.issues ?? [];
+}
+
 const hotPathTooltip: Extension = hoverTooltip((view, pos): Tooltip | null => {
   const { issues } = view.state.field(perfField);
   const hit = issues.find((i) => i.from <= pos && pos <= i.to);
   if (!hit) return null;
+  const fix = unityQuickFixFor(view.state.doc.toString(), hit);
   return {
     pos: hit.from,
     end: hit.to,
@@ -483,6 +547,20 @@ const hotPathTooltip: Extension = hoverTooltip((view, pos): Tooltip | null => {
       chain.className = styles.hotPathChain!;
       chain.textContent = `${tx("Hot path:")} ${hit.chain.join(" → ")}`;
       dom.append(title, detail, chain);
+      if (fix) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = styles.hotPathFixBtn!;
+        btn.innerHTML = `${iconMarkup("bulb-fix", 12) ?? ""}<span></span>`;
+        btn.querySelector("span")!.textContent = fix.label;
+        btn.addEventListener("mousedown", (e) => e.preventDefault());
+        btn.addEventListener("click", (e) => {
+          e.preventDefault();
+          const latest = unityQuickFixFor(view.state.doc.toString(), hit);
+          if (latest) applyUnityQuickFix(view, latest);
+        });
+        dom.append(btn);
+      }
       return { dom };
     },
   };
@@ -499,6 +577,7 @@ class UnityPerformancePlugin {
     private path: string,
     private deps: UnityDeps,
     private column: Compartment,
+    private docId: DocId | null,
   ) {
     this.schedule(0);
   }
@@ -525,8 +604,17 @@ class UnityPerformancePlugin {
     this.skipped = false;
     const gen = ++this.generation;
     const doc = this.view.state.doc;
+    const docId = this.docId;
+    const probe: IncomingCallersProbe | undefined =
+      docId !== null && docId >= 0
+        ? async (pos) => {
+            if (gen !== this.generation) return [];
+            const res = await call(commands.lspCallHierarchy(nextRequestId(), docId, pos, "incoming"));
+            return res.items.map((item) => ({ name: item.name, detail: item.detail }));
+          }
+        : undefined;
     try {
-      const analysis = await analyzeUnityHotPaths(this.path, doc.toString(), this.deps);
+      const analysis = await analyzeUnityHotPaths(this.path, doc.toString(), this.deps, probe);
       if (gen !== this.generation || this.view.state.doc !== doc) return;
       if (!this.view.dom.isConnected) {
         this.skipped = true;
@@ -569,13 +657,13 @@ class UnityPerformancePlugin {
   }
 }
 
-export function unityPerformanceExtension(path: string, deps: UnityDeps): Extension {
+export function unityPerformanceExtension(path: string, deps: UnityDeps, docId: DocId | null = null): Extension {
   const column = new Compartment();
   return [
     perfField,
     issueDecorations,
     hotPathTooltip,
     column.of([]),
-    ViewPlugin.define((view) => new UnityPerformancePlugin(view, path, deps, column)),
+    ViewPlugin.define((view) => new UnityPerformancePlugin(view, path, deps, column, docId)),
   ];
 }

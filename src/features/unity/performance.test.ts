@@ -140,4 +140,30 @@ describe("Unity hot-path performance & allocation analysis", () => {
     const res = await analyzeUnityHotPaths("/proj/Assets/Settings.cs", code, deps);
     expect(res.issues.map((i) => i.rule)).toEqual(["animator-string", "string-alloc"]);
   });
+
+  it("propagates hot paths across files via incoming call hierarchy even into plain C# helper classes", async () => {
+    const code = [
+      "public class MovementSystem {",
+      "  public void Tick() {",
+      "    StepPhysics();",
+      "  }",
+      "  private void StepPhysics() {",
+      "    var hits = Physics.RaycastAll(ray);",
+      "  }",
+      "}",
+    ].join("\n");
+
+    const res = await analyzeUnityHotPaths("/proj/Assets/MovementSystem.cs", code, deps, async (pos) => {
+      // Simulate LSP reporting that `Tick()` (line 1) is called by `Player.Update()`.
+      if (pos.line === 1) return [{ name: "Update()", detail: "Player" }];
+      return [];
+    });
+    expect(res.transitiveMethods.map((m) => ({ name: m.name, chain: m.chain }))).toEqual([
+      { name: "Tick", chain: ["Player.Update", "Tick"] },
+      { name: "StepPhysics", chain: ["Player.Update", "Tick", "StepPhysics"] },
+    ]);
+    expect(res.issues.map((i) => ({ rule: i.rule, chain: i.chain }))).toEqual([
+      { rule: "physics-alloc", chain: ["Player.Update", "Tick", "StepPhysics"] },
+    ]);
+  });
 });
