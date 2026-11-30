@@ -306,7 +306,7 @@ impl LspManager {
         if !reserved(&path) {
             return None;
         }
-        self.docs.lock().iter().find(|(_, d)| d.path == path).map(|(id, d)| (*id, d.version))
+        self.docs.lock().docs_at_path(&path).next().map(|(id, d)| (id, d.version))
     }
 
     pub(super) fn check_injected_request(&self, doc: DocId, version: i32) -> IdeResult<()> {
@@ -569,7 +569,18 @@ impl LspManager {
         enc: Encoding,
         native: Vec<lsp_types::Diagnostic>,
     ) -> Option<(PathBuf, Vec<ide_core::Diagnostic>)> {
-        let docs: Vec<_> = self.injections.documents.read().values().cloned().collect();
+        let docs: Vec<_> = {
+            let map = self.injections.documents.read();
+            if map.is_empty() {
+                if reserved(path) {
+                    return None;
+                }
+                let conv = self.conv(enc);
+                let items = native.into_iter().map(|d| convert::diagnostic(&conv, path, d, &server.name)).collect();
+                return Some((path.to_owned(), items));
+            }
+            map.values().cloned().collect()
+        };
         let host_path = if let Some(d) = docs.iter().find(|d| d.path == path) {
             d.host_path.clone()
         } else if reserved(path) {

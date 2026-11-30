@@ -16,6 +16,12 @@ use std::time::Duration;
 
 /// How long typing must pause before a changed file is pulled again.
 pub(crate) const AFTER_EDIT: Duration = Duration::from_millis(300);
+/// Coalesces dependent pulls across `save_all` bursts so saving many files at
+/// once triggers one pull per open dependent instead of M × N concurrent RPCs.
+const AFTER_SAVE_DEPENDENT: Duration = Duration::from_millis(150);
+/// Maximum concurrent `textDocument/diagnostic` RPCs across open documents so
+/// server restarts, refreshes, and multi-file saves do not flood language servers.
+pub(crate) const MAX_CONCURRENT_PULLS: usize = 4;
 const TIMEOUT: Duration = Duration::from_secs(30);
 /// Retries of a pull the server cancelled (`ServerCancelled`, e.g. while indexing).
 const RETRIES: u32 = 20;
@@ -68,7 +74,9 @@ impl LspManager {
             let pull = t.server.next_pull(&t.path);
             let me = self.me.clone();
             self.runtime.spawn(async move {
-                tokio::time::sleep(delay).await;
+                if !delay.is_zero() {
+                    tokio::time::sleep(delay).await;
+                }
                 if let Some(me) = me.upgrade() {
                     me.pull(t, pull).await;
                 }
@@ -101,17 +109,22 @@ impl LspManager {
             .filter(|a| a.server.running().is_some_and(|run| provides_pull(&run) && inter_file(&run)))
             .map(|a| a.server.clone())
             .collect();
+        if servers.is_empty() {
+            return;
+        }
         let others: Vec<(DocId, Vec<Arc<Server>>)> = docs
             .iter()
             .filter(|(id, _)| **id != doc)
-            .map(|(id, o)| {
-                (*id, servers.iter().filter(|s| o.servers.iter().any(|a| a.server.id == s.id)).cloned().collect())
+            .filter_map(|(id, o)| {
+                let matching: Vec<_> =
+                    servers.iter().filter(|s| o.servers.iter().any(|a| a.server.id == s.id)).cloned().collect();
+                (!matching.is_empty()).then_some((*id, matching))
             })
             .collect();
         drop(docs);
         for (other, servers) in others {
             for server in servers {
-                self.schedule_pull(other, Some(&server), Duration::ZERO);
+                self.schedule_pull(other, Some(&server), AFTER_SAVE_DEPENDENT);
             }
         }
     }
@@ -130,6 +143,13 @@ impl LspManager {
             if !t.server.is_latest_pull(&t.path, pull) {
                 return;
             }
+            let Ok(_permit) = self.pull_permits.acquire().await else { return };
+            if !t.server.is_latest_pull(&t.path, pull)
+                || t.server.running().is_none_or(|r| r.generation != t.run.generation)
+                || !self.docs.lock().has_path(&t.path)
+            {
+                return;
+            }
             let mut params = json!({ "textDocument": { "uri": t.uri } });
             if let Some(id) = t.server.pulled_result_id(&t.path) {
                 params["previousResultId"] = json!(id);
@@ -138,7 +158,9 @@ impl LspManager {
                 params["identifier"] = identifier.clone();
             }
             let request = t.run.peer.request::<Value, Value>("textDocument/diagnostic", params, None);
-            let report = match tokio::time::timeout(TIMEOUT, request).await {
+            let outcome = tokio::time::timeout(TIMEOUT, request).await;
+            drop(_permit);
+            let report = match outcome {
                 Ok(Ok(report)) => report,
                 // This request has no cancellation of its own: the server cancelled it
                 // (`ServerCancelled` while busy, which asks to be asked again).
@@ -159,7 +181,7 @@ impl LspManager {
             // A newer pull, a closed file or a restarted server makes this report stale.
             if !t.server.is_latest_pull(&t.path, pull)
                 || t.server.running().is_none_or(|r| r.generation != t.run.generation)
-                || !self.docs.lock().values().any(|d| d.path == t.path)
+                || !self.docs.lock().has_path(&t.path)
             {
                 return;
             }

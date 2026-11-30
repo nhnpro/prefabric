@@ -123,7 +123,8 @@ impl KotlinBridge {
 
     pub(crate) fn files_changed<'a>(&self, mut paths: impl Iterator<Item = &'a PathBuf>) {
         let settings = self.settings.effective();
-        if paths.any(|path| relevant_change(&self.root, path, &settings)) {
+        let mut excludes = None;
+        if paths.any(|path| relevant_change_with_excludes(&self.root, path, &settings, &mut excludes)) {
             self.schedule();
         }
     }
@@ -315,7 +316,18 @@ fn failed_build(outcome: &Outcome) -> (String, bool) {
     (text, !errors.iter().any(|m| m.path.is_some()))
 }
 
+#[cfg(test)]
 fn relevant_change(root: &Path, path: &Path, settings: &ide_core::settings::Settings) -> bool {
+    let mut excludes = None;
+    relevant_change_with_excludes(root, path, settings, &mut excludes)
+}
+
+fn relevant_change_with_excludes(
+    root: &Path,
+    path: &Path,
+    settings: &ide_core::settings::Settings,
+    excludes: &mut Option<ide_vfs::ExcludeMatcher>,
+) -> bool {
     let input = path.extension().is_some_and(|e| e == "kt")
         || path.file_name().is_some_and(|n| n == "pom.xml" || n == "mvnw" || n == "mvnw.cmd")
         || path.components().any(|c| c.as_os_str() == ".mvn");
@@ -330,7 +342,9 @@ fn relevant_change(root: &Path, path: &Path, settings: &ide_core::settings::Sett
             c.as_os_str().to_str(),
             Some("target" | "build" | "out" | "bin" | ".git" | "node_modules" | ".prefabric" | ".openidea")
         )
-    }) || ide_vfs::ExcludeMatcher::new(&settings.exclude_globs()).is_excluded(relative)
+    }) || excludes
+        .get_or_insert_with(|| ide_vfs::ExcludeMatcher::new(&settings.exclude_globs()))
+        .is_excluded(relative)
     {
         return false;
     }

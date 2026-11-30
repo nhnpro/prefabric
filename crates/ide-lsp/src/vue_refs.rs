@@ -40,7 +40,7 @@ impl LspManager {
             },
         };
         let lang = script_language(&file)?;
-        let open = self.docs.lock().values().find(|d| d.path == file).map(|d| d.text.clone());
+        let open = self.docs.lock().first_by_path(&file).map(|d| d.text.clone());
         let range = tokio::task::spawn_blocking({
             let file = file.clone();
             move || {

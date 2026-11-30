@@ -239,6 +239,100 @@ fn is_local_jdtls(config: &LanguageServerConfig) -> bool {
     config.name == "jdtls"
 }
 
+#[derive(Default)]
+pub(crate) struct DocTable {
+    by_id: HashMap<DocId, DocState>,
+    by_path: HashMap<PathBuf, Vec<DocId>>,
+    by_canonical: HashMap<PathBuf, Vec<DocId>>,
+}
+
+impl DocTable {
+    fn unlink(index: &mut HashMap<PathBuf, Vec<DocId>>, key: &Path, id: DocId) {
+        if let Some(ids) = index.get_mut(key) {
+            ids.retain(|other| *other != id);
+            if ids.is_empty() {
+                index.remove(key);
+            }
+        }
+    }
+
+    pub(crate) fn insert(&mut self, id: DocId, state: DocState) -> Option<DocState> {
+        let path = state.path.clone();
+        let canonical = state.canonical.clone();
+        let replaced = self.by_id.insert(id, state);
+        if let Some(old) = &replaced {
+            Self::unlink(&mut self.by_path, &old.path, id);
+            Self::unlink(&mut self.by_canonical, &old.canonical, id);
+        }
+        self.by_path.entry(path).or_default().push(id);
+        self.by_canonical.entry(canonical).or_default().push(id);
+        replaced
+    }
+
+    pub(crate) fn remove(&mut self, id: &DocId) -> Option<DocState> {
+        let removed = self.by_id.remove(id)?;
+        Self::unlink(&mut self.by_path, &removed.path, *id);
+        Self::unlink(&mut self.by_canonical, &removed.canonical, *id);
+        Some(removed)
+    }
+
+    pub(crate) fn get(&self, id: &DocId) -> Option<&DocState> {
+        self.by_id.get(id)
+    }
+
+    pub(crate) fn get_mut(&mut self, id: &DocId) -> Option<&mut DocState> {
+        self.by_id.get_mut(id)
+    }
+
+    pub(crate) fn contains_key(&self, id: &DocId) -> bool {
+        self.by_id.contains_key(id)
+    }
+
+    pub(crate) fn keys(&self) -> std::collections::hash_map::Keys<'_, DocId, DocState> {
+        self.by_id.keys()
+    }
+
+    pub(crate) fn values(&self) -> std::collections::hash_map::Values<'_, DocId, DocState> {
+        self.by_id.values()
+    }
+
+    pub(crate) fn values_mut(&mut self) -> std::collections::hash_map::ValuesMut<'_, DocId, DocState> {
+        self.by_id.values_mut()
+    }
+
+    pub(crate) fn iter(&self) -> std::collections::hash_map::Iter<'_, DocId, DocState> {
+        self.by_id.iter()
+    }
+
+    pub(crate) fn iter_mut(&mut self) -> std::collections::hash_map::IterMut<'_, DocId, DocState> {
+        self.by_id.iter_mut()
+    }
+
+    pub(crate) fn has_path(&self, path: &Path) -> bool {
+        self.by_path.contains_key(path)
+    }
+
+    pub(crate) fn first_by_path(&self, path: &Path) -> Option<&DocState> {
+        self.by_path.get(path)?.iter().find_map(|id| self.by_id.get(id))
+    }
+
+    pub(crate) fn first_by_canonical(&self, canonical: &Path) -> Option<&DocState> {
+        self.by_canonical.get(canonical)?.iter().find_map(|id| self.by_id.get(id))
+    }
+
+    pub(crate) fn docs_at_path<'a>(&'a self, path: &Path) -> impl Iterator<Item = (DocId, &'a DocState)> + 'a {
+        self.by_path
+            .get(path)
+            .into_iter()
+            .flat_map(|ids| ids.iter().copied())
+            .filter_map(|id| self.by_id.get(&id).map(|d| (id, d)))
+    }
+
+    pub(crate) fn ids_at_path(&self, path: &Path) -> Vec<DocId> {
+        self.by_path.get(path).cloned().unwrap_or_default()
+    }
+}
+
 pub struct LspManager {
     me: Weak<LspManager>,
     project_root: PathBuf,
@@ -252,7 +346,8 @@ pub struct LspManager {
     launcher: Arc<dyn Launcher>,
     runtime: tokio::runtime::Handle,
     servers: Mutex<Vec<Arc<Server>>>,
-    docs: Mutex<HashMap<DocId, DocState>>,
+    docs: Mutex<DocTable>,
+    pull_permits: Arc<tokio::sync::Semaphore>,
     apply_edit_hook: RwLock<Option<ApplyEditHook>>,
     applied_edits: tokio::sync::broadcast::Sender<(ide_core::ServerId, WorkspaceEdit)>,
     config_hook: RwLock<Option<ConfigHook>>,
@@ -546,7 +641,8 @@ impl LspManager {
             launcher,
             runtime: runtime_handle(),
             servers: Mutex::new(Vec::new()),
-            docs: Mutex::new(HashMap::new()),
+            docs: Mutex::new(DocTable::default()),
+            pull_permits: Arc::new(tokio::sync::Semaphore::new(pull::MAX_CONCURRENT_PULLS)),
             apply_edit_hook: RwLock::new(None),
             applied_edits: tokio::sync::broadcast::channel(64).0,
             config_hook: RwLock::new(None),
@@ -1080,11 +1176,15 @@ impl LspManager {
             } else {
                 let open_close = run.caps.read().open_close;
                 for (id, d) in docs.iter_mut().filter(|(_, d)| d.notebook.is_none()) {
-                    let params = d.did_open_params();
+                    let params = (open_close
+                        && d.servers.iter().any(|a| a.server.id == server.id && a.opened_gen != Some(generation)))
+                    .then(|| d.did_open_params());
                     for a in
                         d.servers.iter_mut().filter(|a| a.server.id == server.id && a.opened_gen != Some(generation))
                     {
-                        if open_close && let Err(e) = peer.notify("textDocument/didOpen", params.clone()) {
+                        if let Some(payload) = &params
+                            && let Err(e) = peer.notify("textDocument/didOpen", payload.clone())
+                        {
                             tracing::debug!("{}: didOpen: {e}", server.name);
                         }
                         a.opened_gen = Some(generation);
@@ -1231,11 +1331,11 @@ impl LspManager {
 
     /// Text of an open document by path, for position-encoding conversion.
     pub(crate) fn text_for_path(&self, path: &Path) -> Option<Arc<DocText>> {
-        if let Some(t) = self.docs.lock().values().find(|d| d.path == path).map(|d| d.text.clone()) {
+        if let Some(t) = self.docs.lock().first_by_path(path).map(|d| d.text.clone()) {
             return Some(t);
         }
         if let Ok(key) = dunce::canonicalize(path)
-            && let Some(text) = self.docs.lock().values().find(|d| d.canonical == key).map(|d| d.text.clone())
+            && let Some(text) = self.docs.lock().first_by_canonical(&key).map(|d| d.text.clone())
         {
             return Some(text);
         }
@@ -1308,13 +1408,18 @@ impl LspManager {
         };
         let compose_added = {
             let mut docs = self.docs.lock();
-            let already_detected =
-                compose_detected && docs.values().any(|d| d.compose_detected && d.path == state.path);
-            let params = state.did_open_params();
+            let already_detected = compose_detected && docs.docs_at_path(&state.path).any(|(_, d)| d.compose_detected);
+            let params = state
+                .servers
+                .iter()
+                .any(|a| a.server.running().is_some_and(|run| run.caps.read().open_close))
+                .then(|| state.did_open_params());
             for a in &mut state.servers {
                 if let Some(run) = a.server.running() {
-                    if run.caps.read().open_close {
-                        user_did_open(&a.server, &run, &state.path, &state.uri, params.clone());
+                    if run.caps.read().open_close
+                        && let Some(payload) = &params
+                    {
+                        user_did_open(&a.server, &run, &state.path, &state.uri, payload.clone());
                     }
                     a.opened_gen = Some(run.generation);
                 }
@@ -1338,11 +1443,15 @@ impl LspManager {
                 if s.name == compose::SERVER && compose_added {
                     me.reconfigure_soon();
                 }
-                let hint = me.clone();
-                let server = s.clone();
-                self.runtime.spawn(async move { me.check_clang_tidy(&server).await });
-                let server = s.clone();
-                self.runtime.spawn(async move { hint.check_vue_navigation(&server).await });
+                if s.name == "clangd" && cfg!(target_os = "macos") {
+                    let me = me.clone();
+                    let server = s.clone();
+                    self.runtime.spawn(async move { me.check_clang_tidy(&server).await });
+                }
+                if s.name == vue_navigation::SERVER {
+                    let server = s.clone();
+                    self.runtime.spawn(async move { me.check_vue_navigation(&server).await });
+                }
             }
         }
     }
@@ -1412,7 +1521,7 @@ impl LspManager {
             let now = compose::is_compose_content(text.as_str());
             let changed = std::mem::replace(&mut d.compose_detected, now) != now;
             let closed_path = d.path.clone();
-            changed && !docs.iter().any(|(id, other)| *id != doc && other.compose_detected && other.path == closed_path)
+            changed && !docs.docs_at_path(&closed_path).any(|(id, other)| id != doc && other.compose_detected)
         } else {
             false
         };
@@ -1484,8 +1593,7 @@ impl LspManager {
         let (d, compose_removed) = {
             let mut docs = self.docs.lock();
             let Some(d) = docs.remove(&doc) else { return };
-            let removed =
-                d.compose_detected && !docs.values().any(|other| other.compose_detected && other.path == d.path);
+            let removed = d.compose_detected && !docs.docs_at_path(&d.path).any(|(_, other)| other.compose_detected);
             (d, removed)
         };
         if compose_removed && let Some(me) = self.me.upgrade() {
@@ -2511,9 +2619,12 @@ impl LspManager {
         items: Option<Vec<OutlineItem>>,
     ) -> bool {
         let mut changed = false;
-        for d in self.docs.lock().values_mut().filter(|d| d.path == path) {
-            changed |= d.flutter_outline.is_some() || items.is_some();
-            d.flutter_outline = items.clone().map(|items| FlutterOutline { server: server.id, generation, items });
+        let mut docs = self.docs.lock();
+        for id in docs.ids_at_path(path) {
+            if let Some(d) = docs.get_mut(&id) {
+                changed |= d.flutter_outline.is_some() || items.is_some();
+                d.flutter_outline = items.clone().map(|items| FlutterOutline { server: server.id, generation, items });
+            }
         }
         changed
     }
@@ -4560,5 +4671,46 @@ mod external_go_routing_tests {
         assert_ne!(restored.id, consumer.id);
         assert_eq!(route(&manager, &dependency).id, restored.id);
         assert_eq!(manager.servers.lock().len(), 2);
+    }
+
+    #[test]
+    fn doc_table_tracks_path_and_canonical_indices() {
+        let mut table = DocTable::default();
+        let make_state = |path: &str, canonical: &str, version: i32| DocState {
+            path: PathBuf::from(path),
+            canonical: PathBuf::from(canonical),
+            uri: uri::path_to_uri(Path::new(path)),
+            language: LanguageId::new("rust"),
+            version,
+            text: Arc::new(DocText::new("fn main() {}")),
+            servers: Vec::new(),
+            compose_detected: false,
+            notebook: None,
+            changed: std::time::Instant::now(),
+            flutter_outline: None,
+        };
+
+        let ids: Vec<DocId> = (0..200).map(|_| DocId::next()).collect();
+        for (i, &id) in ids.iter().enumerate() {
+            let p = format!("/project/file_{i}.rs");
+            let c = format!("/real/project/file_{i}.rs");
+            table.insert(id, make_state(&p, &c, i as i32));
+        }
+        assert!(table.has_path(Path::new("/project/file_199.rs")));
+        assert!(!table.has_path(Path::new("/project/missing.rs")));
+        assert_eq!(table.first_by_path(Path::new("/project/file_42.rs")).unwrap().version, 42);
+        assert_eq!(table.first_by_canonical(Path::new("/real/project/file_42.rs")).unwrap().version, 42);
+
+        // Replacing an entry updates both indices cleanly.
+        table.insert(ids[42], make_state("/project/moved.rs", "/real/project/moved.rs", 99));
+        assert!(!table.has_path(Path::new("/project/file_42.rs")));
+        assert!(table.first_by_canonical(Path::new("/real/project/file_42.rs")).is_none());
+        assert_eq!(table.first_by_path(Path::new("/project/moved.rs")).unwrap().version, 99);
+
+        // Removing an entry cleans up both indices.
+        assert!(table.remove(&ids[42]).is_some());
+        assert!(!table.has_path(Path::new("/project/moved.rs")));
+        assert!(table.first_by_canonical(Path::new("/real/project/moved.rs")).is_none());
+        assert!(table.ids_at_path(Path::new("/project/moved.rs")).is_empty());
     }
 }
