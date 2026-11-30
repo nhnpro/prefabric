@@ -18,6 +18,17 @@ const VITEST_SUMMARY_RE = /^\s*Tests\s+(.+?)\s+\((\d+)\)\s*$/;
 const DURATION_SUMMARY_RE = /^\s*(?:Time:|Duration)\s+([\d.]+\s*m?s)/;
 const TRAILING_DURATION_RE = /\s+\(?(\d+(?:\.\d+)?\s?m?s)\)?\s*$/;
 const FILE_COUNT_RE = /\s+\((\d+) tests?(?:\s*\|[^)]*)?\)/;
+/** Bun test: `src/a.test.ts:` followed by `(pass) suite > test [1.20ms]`. */
+const BUN_FILE_RE = new RegExp(String.raw`^(${TEST_FILE}):\s*$`);
+const BUN_RESULT_RE = /^\((pass|fail|skip|todo)\)\s+(.+?)(?:\s+\[([\d.]+\s?m?s)\])?\s*$/;
+/** Deno test: `running 2 tests from ./src/a_test.ts` then `adds ... ok (2ms)`. */
+const DENO_FILE_RE = /^running\s+\d+\s+tests?\s+from\s+(\S+)\s*$/;
+const DENO_RESULT_RE = /^(.+?)\s+\.\.\.\s+(ok|FAILED|ignored)(?:\s+\(([\d.]+\s?m?s)\))?\s*$/;
+const DENO_SUMMARY_RE =
+  /^(ok|FAILED)\s+\|\s+(\d+)\s+passed(?:\s+\([^)]*\))?\s+\|\s+(\d+)\s+failed(?:\s+\|\s+(\d+)\s+ignored)?(?:\s+\(([\d.]+\s?m?s)\))?/;
+/** Node built-in test runner (`node --test` TAP / spec summaries). */
+const NODE_TAP_RESULT_RE = /^\s*(ok|not ok)\s+\d+\s+-\s+(.+?)(?:\s+#\s*(SKIP|TODO)\b.*)?$/;
+const NODE_SUMMARY_RE = /^ℹ\s+(pass|fail|skipped|cancelled|todo|duration_ms)\s+([\d.]+)\s*$/;
 
 function markStatus(mark: string): Exclude<TestStatus, "running"> | null {
   if (PASS_MARKS.includes(mark)) return "passed";
@@ -74,6 +85,62 @@ export function jsParser(): TestOutputParser {
         inVerboseBlock = true;
         failure = null;
         events.push({ type: "result", path: [file], status: m[1] === "PASS" ? "passed" : "failed" });
+        return events;
+      }
+      if ((m = BUN_FILE_RE.exec(line))) {
+        file = m[1]!;
+        describes = [];
+        failure = null;
+        return events;
+      }
+      if ((m = BUN_RESULT_RE.exec(line.trimStart()))) {
+        const status: Exclude<TestStatus, "running"> =
+          m[1] === "pass" ? "passed" : m[1] === "fail" ? "failed" : "skipped";
+        const names = m[2]!.split(/\s+>\s+/);
+        const path = [...(file ? [file] : []), ...names];
+        events.push({ type: "result", path, status, durationMs: parseDuration(m[3]) });
+        if (status === "failed") startFailure(path);
+        return events;
+      }
+      if ((m = DENO_FILE_RE.exec(line.trimStart()))) {
+        file = m[1]!.replace(/^\.\//, "");
+        describes = [];
+        failure = null;
+        return events;
+      }
+      if ((m = DENO_RESULT_RE.exec(line.trimStart()))) {
+        const status: Exclude<TestStatus, "running"> =
+          m[2] === "ok" ? "passed" : m[2] === "FAILED" ? "failed" : "skipped";
+        const path = [...(file ? [file] : []), m[1]!.trim()];
+        events.push({ type: "result", path, status, durationMs: parseDuration(m[3]) });
+        if (status === "failed") startFailure(path);
+        return events;
+      }
+      if ((m = DENO_SUMMARY_RE.exec(line.trimStart()))) {
+        events.push({
+          type: "summary",
+          passed: Number(m[2]),
+          failed: Number(m[3]),
+          ...(m[4] !== undefined ? { skipped: Number(m[4]) } : {}),
+          durationMs: parseDuration(m[5]),
+        });
+        failure = null;
+        return events;
+      }
+      if ((m = NODE_TAP_RESULT_RE.exec(line))) {
+        const status: Exclude<TestStatus, "running"> = m[3] ? "skipped" : m[1] === "ok" ? "passed" : "failed";
+        const path = [...(file ? [file] : []), m[2]!.trim()];
+        events.push({ type: "result", path, status });
+        if (status === "failed") startFailure(path);
+        return events;
+      }
+      if ((m = NODE_SUMMARY_RE.exec(line.trimStart()))) {
+        const n = Number(m[2]);
+        if (m[1] === "pass") events.push({ type: "summary", passed: n });
+        else if (m[1] === "fail") events.push({ type: "summary", failed: n });
+        else if (m[1] === "duration_ms") events.push({ type: "summary", durationMs: n });
+        else events.push({ type: "summary", skipped: n });
+        failure = null;
         return events;
       }
       // Vitest separators (`⎯⎯ Failed Tests 1 ⎯⎯`, `⎯⎯[1/2]⎯`) end a failure's details.

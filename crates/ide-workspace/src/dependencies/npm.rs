@@ -1,5 +1,6 @@
 //! `package.json` dependency versions and npm registry metadata.
-use super::ManifestDependency;
+use super::{DependencyUpdate, ManifestDependency};
+use semver::{Op, Version, VersionReq};
 
 /// Top-level objects whose string values are version ranges.
 const SECTIONS: [&str; 4] = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"];
@@ -27,10 +28,10 @@ enum Frame {
     Array,
 }
 
-/// The version string at a UTF-16 `offset` in a dependency section, also in a document
-/// being edited (an unclosed string ends at the line end). Aliases (`npm:`), paths, URLs
-/// and workspace protocols are not versions.
-pub fn dependency_at(text: &str, offset: u32) -> Option<ManifestDependency> {
+/// Every versioned dependency in `package.json` dependency sections (excluding aliases,
+/// paths, URLs, and workspace protocols).
+pub fn dependencies(text: &str) -> Vec<ManifestDependency> {
+    let mut out = Vec::new();
     // Each container with the key it is the value of.
     let mut stack: Vec<(Frame, Option<String>)> = Vec::new();
     let mut pos = 0u32;
@@ -92,12 +93,10 @@ pub fn dependency_at(text: &str, offset: u32) -> Option<ManifestDependency> {
                 match stack.last_mut() {
                     Some((Frame::Object { key, value }, _)) if *value => {
                         if in_section
-                            && from <= offset
-                            && offset <= to
                             && let Some(package) = key.as_deref().filter(|k| package_name(k))
                             && !content.contains([':', '/'])
                         {
-                            return Some(ManifestDependency {
+                            out.push(ManifestDependency {
                                 package: package.to_owned(),
                                 requirement: content,
                                 from,
@@ -113,7 +112,14 @@ pub fn dependency_at(text: &str, offset: u32) -> Option<ManifestDependency> {
             _ => {}
         }
     }
-    None
+    out
+}
+
+/// The version string at a UTF-16 `offset` in a dependency section, also in a document
+/// being edited (an unclosed string ends at the line end). Aliases (`npm:`), paths, URLs
+/// and workspace protocols are not versions.
+pub fn dependency_at(text: &str, offset: u32) -> Option<ManifestDependency> {
+    dependencies(text).into_iter().find(|d| d.from <= offset && offset <= d.to)
 }
 
 /// Registry URL path of a package (`@scope/name` → `@scope%2fname`).
@@ -137,6 +143,55 @@ pub fn registry_versions(text: &str) -> Option<Vec<String>> {
     }
     versions.sort_unstable_by(|a, b| b.cmp(a));
     Some(versions.iter().map(ToString::to_string).collect())
+}
+
+/// Newer version when `requirement` does not accept the newest compatible release in `versions`.
+/// Skips tags (`latest`, `next`), wildcards (`*`, `x`), and multi-range (`||`) expressions.
+pub fn update(requirement: &str, versions: &[String]) -> Option<DependencyUpdate> {
+    let trimmed = requirement.trim();
+    if trimmed.is_empty()
+        || trimmed.contains("||")
+        || trimmed.contains('*')
+        || trimmed.eq_ignore_ascii_case("latest")
+        || trimmed.eq_ignore_ascii_case("next")
+    {
+        return None;
+    }
+    let normalized =
+        if trimmed.starts_with(['^', '~', '=', '<', '>']) { trimmed.to_owned() } else { format!("={trimmed}") };
+    let req = VersionReq::parse(&normalized).ok()?;
+    let prerelease = req.comparators.iter().any(|c| !c.pre.is_empty());
+    let latest =
+        versions.iter().filter_map(|v| Version::parse(v).ok()).filter(|v| prerelease || v.pre.is_empty()).max()?;
+    if req.matches(&latest) {
+        return None;
+    }
+    if req.comparators.iter().any(|c| {
+        (c.op == Op::Greater
+            && c.patch.is_none()
+            && (latest.major < c.major
+                || (latest.major == c.major && c.minor.is_none_or(|minor| latest.minor <= minor))))
+            || !matches!(c.op, Op::Less | Op::LessEq)
+                && latest
+                    <= Version {
+                        major: c.major,
+                        minor: c.minor.unwrap_or(0),
+                        patch: c.patch.unwrap_or(0),
+                        pre: c.pre.clone(),
+                        build: Default::default(),
+                    }
+    }) {
+        return None;
+    }
+    let prefix = if trimmed.starts_with('^') {
+        "^"
+    } else if trimmed.starts_with('~') {
+        "~"
+    } else {
+        ""
+    };
+    let replacement = format!("{prefix}{latest}");
+    Some(DependencyUpdate { latest: latest.to_string(), replacement })
 }
 
 #[cfg(test)]
