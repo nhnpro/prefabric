@@ -62,11 +62,12 @@ export function frameworkFor(config: Pick<RunConfig, "kind" | "command" | "args"
       return "js";
     case "pytest":
       return "pytest";
-    case "python":
-      // `manage.py test` made as a Python configuration before the Django tests type existed.
-      return /\bmanage\.py test\b/.test(cmd) ? "unittest" : "pytest";
+    case "unittest":
     case "django-test":
       return "unittest";
+    case "python":
+      // `manage.py test` or `python -m unittest` made as a Python configuration.
+      return /\bmanage\.py test\b/.test(cmd) || /(?:^|\s)-m\s+unittest\b/.test(cmd) ? "unittest" : "pytest";
     case "phpunit":
       return "phpunit";
     case "go":
@@ -87,7 +88,7 @@ export function frameworkFor(config: Pick<RunConfig, "kind" | "command" | "args"
   if (/\bcargo\b/.test(cmd)) return "cargo";
   if (/\b(jest|vitest|npm|pnpm|yarn|bun|npx|deno)\b/.test(cmd)) return "js";
   if (/\bpytest\b/.test(cmd)) return "pytest";
-  if (/\bmanage\.py test\b/.test(cmd)) return "unittest";
+  if (/\bmanage\.py test\b/.test(cmd) || /(?:^|\s)-m\s+unittest\b/.test(cmd)) return "unittest";
   if (/(^|[/\\\s])(phpunit|pest)(\.phar|\.bat)?(\s|$)/.test(cmd)) return "phpunit";
   if (/\bgo\s+test\b/.test(cmd)) return "go";
   if (/\b(gradlew?|mvnw?)\b/.test(cmd)) return "jvm";
@@ -131,8 +132,14 @@ export function withTestReporting<T extends Pick<RunConfig, "kind" | "command" |
     return config.args.includes("--summary") ? config : { ...config, args: [...config.args, "--summary", "all"] };
   }
   if (frameworkFor(config) === "unittest") {
-    const chosen = config.args.some((a) => /^(-v|--verbosity)(=?\d)?$/.test(a));
-    return chosen ? config : { ...config, args: [...config.args, "-v", "2"] };
+    const isDjango =
+      config.kind === "django-test" || /\bmanage\.py test\b/.test([config.command, ...config.args].join(" "));
+    if (isDjango) {
+      const chosen = config.args.some((a) => /^(-v|--verbosity)(=?\d)?$/.test(a));
+      return chosen ? config : { ...config, args: [...config.args, "-v", "2"] };
+    }
+    const chosen = config.args.some((a) => a === "-v" || a === "--verbose");
+    return chosen ? config : { ...config, args: [...config.args, "-v"] };
   }
   if (frameworkFor(config) === "ruby") return rubyVerbose(config);
   if (frameworkFor(config) !== "pytest") return config;

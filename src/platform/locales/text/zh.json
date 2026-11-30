@@ -9447,5 +9447,13 @@
   "Decompile .NET Assembly (C#)": "反编译 .NET 程序集 (C#)",
   "Show .NET Assembly IL": "显示 .NET 程序集 IL",
   "UXML asset '{target}' not found in project": "项目中未找到 UXML 资源 '{target}'",
-  "USS class '.{className}' not found in linked stylesheets": "在已关联的样式表中未找到 USS 类 '.{className}'"
+  "USS class '.{className}' not found in linked stylesheets": "在已关联的样式表中未找到 USS 类 '.{className}'",
+  "Python tests (unittest)": "Python 测试 (unittest)",
+  "Run Python tests with unittest": "使用 unittest 运行 Python 测试",
+  "tests.test_app": "tests.test_app",
+  "Module, class or dotted test path; empty runs unittest discover": "模块、类或点分测试路径；留空则运行 unittest discover",
+  "File pattern": "文件模式",
+  "test*.py": "test*.py",
+  "Filename glob for unittest discover (-p)": "用于 unittest discover 的文件名通配模式 (-p)",
+  "e.g. -f --locals": "例如 -f --locals"
 }

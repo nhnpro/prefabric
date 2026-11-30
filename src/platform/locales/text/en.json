@@ -3104,5 +3104,13 @@
   "Decompile .NET Assembly (C#)": "Decompile .NET Assembly (C#)",
   "Show .NET Assembly IL": "Show .NET Assembly IL",
   "UXML asset '{target}' not found in project": "UXML asset '{target}' not found in project",
-  "USS class '.{className}' not found in linked stylesheets": "USS class '.{className}' not found in linked stylesheets"
+  "USS class '.{className}' not found in linked stylesheets": "USS class '.{className}' not found in linked stylesheets",
+  "Python tests (unittest)": "Python tests (unittest)",
+  "Run Python tests with unittest": "Run Python tests with unittest",
+  "tests.test_app": "tests.test_app",
+  "Module, class or dotted test path; empty runs unittest discover": "Module, class or dotted test path; empty runs unittest discover",
+  "File pattern": "File pattern",
+  "test*.py": "test*.py",
+  "Filename glob for unittest discover (-p)": "Filename glob for unittest discover (-p)",
+  "e.g. -f --locals": "e.g. -f --locals"
 }

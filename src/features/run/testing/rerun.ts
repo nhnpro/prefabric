@@ -8,6 +8,7 @@ import type { RunConfig } from "@/platform/ipc";
 import { formatArgs, parseArgs } from "../configs";
 import { appendScriptArgs } from "../scriptArgs";
 import { djangoTestsOf } from "../djangoTypes";
+import { unittestTestsOf } from "../unittestTypes";
 import { goTestParts, withoutGoSelection } from "../goArguments";
 import { withMavenTests } from "../mavenTests";
 import { frameworkFor } from "./index";
@@ -240,8 +241,9 @@ function builtinTestsConfig(config: RunConfig, paths: string[][], name: string):
       args = pytestArgs(config.args, paths);
       break;
     case "unittest": {
-      // Django: dotted labels (`polls.tests.QuestionTests.test_x`) in place of the run's own target.
-      const tests = djangoTestsOf(config, unique(paths.map((p) => p.join("."))));
+      // Django (`manage.py test`) or standalone `python -m unittest`: dotted labels.
+      const labels = unique(paths.map((p) => p.join(".")));
+      const tests = djangoTestsOf(config, labels) ?? unittestTestsOf(config, labels);
       if (!tests) return null;
       return { ...config, ...tests, name, detected: true, env: { ...config.env } };
     }

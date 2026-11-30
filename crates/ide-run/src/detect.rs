@@ -1124,6 +1124,23 @@ fn uses_pytest(root: &Path) -> bool {
         .any(|f| read(&root.join(f)).is_some_and(|s| s.contains("pytest")))
 }
 
+fn has_unittest_files(root: &Path) -> bool {
+    let is_test_py = |p: &Path| {
+        p.is_file()
+            && p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with(".py") && (n.starts_with("test_") || n.ends_with("_test.py")))
+    };
+    for dir in [root.to_path_buf(), root.join("tests"), root.join("test")] {
+        if let Ok(entries) = std::fs::read_dir(&dir)
+            && entries.flatten().any(|e| is_test_py(&e.path()))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// Python configurations of the project at `root`, a folder of the opened project `top`.
 fn detect_python(top: &Path, root: &Path, out: &mut Vec<RunConfig>) {
     let markers = ["pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "pytest.ini", "tox.ini", "manage.py"];
@@ -1141,6 +1158,30 @@ fn detect_python(top: &Path, root: &Path, out: &mut Vec<RunConfig>) {
             "python",
             env.python(),
             &["manage.py", "runserver"],
+        ));
+    }
+    // FastAPI (uvicorn) and Flask app entry points at project root.
+    if let Some(mod_name) = ["main", "app"]
+        .into_iter()
+        .find(|m| read(&root.join(format!("{m}.py"))).is_some_and(|s| s.contains("FastAPI(")))
+    {
+        let target = format!("{mod_name}:app");
+        out.push(py_config(
+            "python:fastapi".into(),
+            format!("FastAPI ({target})"),
+            "python",
+            env.python(),
+            &["-m", "uvicorn", &target, "--reload"],
+        ));
+    } else if let Some(mod_name) =
+        ["app", "wsgi"].into_iter().find(|m| read(&root.join(format!("{m}.py"))).is_some_and(|s| s.contains("Flask(")))
+    {
+        out.push(py_config(
+            "python:flask".into(),
+            format!("Flask ({mod_name})"),
+            "python",
+            env.python(),
+            &["-m", "flask", "--app", mod_name, "run", "--debug"],
         ));
     }
     let mut modules = Vec::new();
@@ -1167,7 +1208,8 @@ fn detect_python(top: &Path, root: &Path, out: &mut Vec<RunConfig>) {
     // Only an environment of the folder itself makes it a pytest project: one borrowed from a
     // parent would give every folder with a `requirements.txt` its own pytest run.
     let own_pytest = matches!(env, PyEnv::Venv(ref v) if !v.starts_with("../")) && env.has_tool(root, "pytest");
-    if uses_pytest(root) || own_pytest {
+    let has_pytest = uses_pytest(root) || own_pytest;
+    if has_pytest {
         out.push(py_config("pytest".into(), "pytest".into(), "pytest", env.tool(root, "pytest"), &[]).test());
     }
     // After pytest: a project set up for pytest (pytest-django) keeps it as the default test runner.
@@ -1179,6 +1221,17 @@ fn detect_python(top: &Path, root: &Path, out: &mut Vec<RunConfig>) {
                 "django-test",
                 env.python(),
                 &["manage.py", "test"],
+            )
+            .test(),
+        );
+    } else if !has_pytest && has_unittest_files(root) {
+        out.push(
+            py_config(
+                "python:unittest".into(),
+                "unittest".into(),
+                "unittest",
+                env.python(),
+                &["-m", "unittest", "discover"],
             )
             .test(),
         );

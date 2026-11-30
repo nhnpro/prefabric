@@ -4,6 +4,7 @@ pub mod cargo;
 pub mod go;
 pub mod maven;
 pub mod npm;
+pub mod python;
 
 pub use cache::VersionCache;
 use ide_core::{CancellationToken, IdeResult};

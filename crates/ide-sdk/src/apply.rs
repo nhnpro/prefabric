@@ -924,48 +924,49 @@ pub(crate) fn merge_init_options(cfg: &mut LanguageServerConfig, layer: Value) {
     }
 }
 
-/// The settings section a Python type checker reads its analysis settings from:
-/// basedpyright uses its own section, Pyright the `python` one. `None` for servers
-/// that have no `analysis.extraPaths` (ty, pyrefly, Ruff, pylsp, …).
-fn python_analysis_section(name: &str) -> Option<&'static str> {
+/// The settings path a Python type checker reads extra search paths from:
+/// basedpyright uses `settings.basedpyright.analysis.extraPaths`, Pyright uses
+/// `settings.python.analysis.extraPaths`, pyrefly uses `python.analysis.extraPaths`,
+/// and ty uses `configuration.environment.extra-paths`.
+fn python_extra_paths_key(name: &str) -> Option<(&'static [&'static str], &'static str)> {
     match name {
-        "basedpyright" => Some("basedpyright"),
-        "pyright" => Some("python"),
+        "basedpyright" => Some((&["settings", "basedpyright", "analysis"], "extraPaths")),
+        "pyright" => Some((&["settings", "python", "analysis"], "extraPaths")),
+        "pyrefly" => Some((&["python", "analysis"], "extraPaths")),
+        "ty" => Some((&["configuration", "environment"], "extra-paths")),
         _ => None,
     }
 }
 
-/// Adds attached dependency roots to basedpyright/Pyright's `analysis.extraPaths`, so
+/// Adds attached dependency roots to Python type-checker extra search paths, so
 /// imports into projects configured in Project Structure › Dependencies resolve in the
 /// editor too — not just in the IDE's own index/navigation.
 ///
-/// Existing paths (from the user's `pyrightconfig.json` / `[tool.basedpyright]`, or a
-/// container run target) are kept first and de-duplicated: `merge` replaces arrays
+/// Existing paths (from the user's `pyrightconfig.json` / `[tool.basedpyright]` / `ty.toml`,
+/// or a container run target) are kept first and de-duplicated: `merge` replaces arrays
 /// wholesale, so it cannot be used here. Paths are IPC-style (`/`-separated) to match
 /// the container snapshot's `extraPaths`.
 pub fn configure_python_extra_paths(cfg: &mut LanguageServerConfig, roots: &[PathBuf]) {
-    let Some(section) = python_analysis_section(&cfg.name) else { return };
+    let Some((path_keys, field)) = python_extra_paths_key(&cfg.name) else { return };
     if roots.is_empty() {
         return;
     }
     let mut current =
         cfg.initialization_options.as_ref().and_then(|v| serde_json::to_value(v).ok()).unwrap_or_else(|| json!({}));
     let mut node = &mut current;
-    for key in ["settings", section, "analysis"] {
+    for key in path_keys {
         node = object_entry(node, key);
     }
-    let analysis = node.as_object_mut().expect("made an object above").entry("extraPaths").or_insert_with(|| json!([]));
-    let mut paths: Vec<String> = analysis
-        .as_array()
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
-        .unwrap_or_default();
+    let entry = node.as_object_mut().expect("made an object above").entry(field).or_insert_with(|| json!([]));
+    let mut paths: Vec<String> =
+        entry.as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default();
     for root in roots {
         let path = ide_core::ipc_path::to_ipc(root);
         if !paths.contains(&path) {
             paths.push(path);
         }
     }
-    *analysis = json!(paths);
+    *entry = json!(paths);
     match toml::Value::try_from(current) {
         Ok(v) => cfg.initialization_options = Some(v),
         Err(e) => tracing::warn!("{}: cannot add extraPaths to initialization options: {e}", cfg.name),
@@ -1130,7 +1131,10 @@ pub fn configure_server(cfg: &mut LanguageServerConfig, root: &Path, server_root
         if let Some(python) = python {
             let p = python.to_string_lossy().into_owned();
             match name {
-                "basedpyright" | "pyright" => merge_init_options(cfg, json!({ "python": { "pythonPath": p } })),
+                "basedpyright" | "pyright" | "pyrefly" => {
+                    merge_init_options(cfg, json!({ "python": { "pythonPath": p } }))
+                }
+                "ty" => merge_init_options(cfg, json!({ "configuration": { "environment": { "python": p } } })),
                 "pylsp" => merge_init_options(cfg, json!({ "pylsp": { "plugins": { "jedi": { "environment": p } } } })),
                 "jedi-language-server" => merge_init_options(cfg, json!({ "workspace": { "environmentPath": p } })),
                 // Django's template tags, filters and template folders are read by running a script
@@ -1739,7 +1743,7 @@ pub fn run_target<'a>(config: &RunConfig, settings: &'a Settings) -> Option<&'a 
 }
 
 fn is_python_config(config: &RunConfig, program: &str) -> bool {
-    matches!(config.kind.as_str(), "python" | "pytest" | "django-test") || is_python_command(program)
+    matches!(config.kind.as_str(), "python" | "pytest" | "django-test" | "unittest") || is_python_command(program)
 }
 
 /// Whether the configuration's `JAVA_HOME` is the one Settings choose (the Maven runner JRE,
@@ -1852,13 +1856,15 @@ pub fn apply_to_run_configs_in(configs: &mut [RunConfig], root: &Path, fallback:
         resolve_run_command(c, root, s);
         let mut path_dirs: Vec<PathBuf> = Vec::new();
         match c.kind.as_str() {
-            "python" | "pytest" | "django-test" => {
+            "python" | "pytest" | "django-test" | "unittest" => {
                 let python = toolchain("python", &owner);
                 // The member's explicit interpreter, else the inherited one, else the
                 // member's own venv / pin.
                 if let Some(py) = explicit_python.as_ref().or(inherited_python.as_ref()).or(python.as_ref()) {
                     let runner = PY_RUNNERS.contains(&c.command.as_str());
-                    if (c.kind == "python" || c.kind == "django-test") && (runner || is_python_command(&c.command)) {
+                    if matches!(c.kind.as_str(), "python" | "django-test" | "unittest")
+                        && (runner || is_python_command(&c.command))
+                    {
                         if runner && c.args.first().map(String::as_str) == Some("run") {
                             // `uv run python …` → `<interpreter> …`
                             let skip = if c.args.get(1).is_some_and(|a| is_python_command(a)) { 2 } else { 1 };
@@ -2742,5 +2748,32 @@ mod conda_activation_tests {
         let plain = tmp.path().join("python");
         touch(&plain.join("bin").join("python"));
         assert_eq!(conda_activation(&plain.join("bin").join("python"), "bash", Some(conda), None), None);
+    }
+
+    #[test]
+    fn ty_and_pyrefly_receive_interpreter_and_extra_paths() {
+        let tmp = tempfile::tempdir().unwrap();
+        let py = tmp.path().join(".venv").join(bin_dir()).join(if cfg!(windows) { "python.exe" } else { "python" });
+        touch(&py);
+        touch(&tmp.path().join(".venv").join("pyvenv.cfg"));
+
+        let mut settings = Settings::default();
+        settings.languages.python.interpreter = py.to_string_lossy().into_owned();
+        let dep = tmp.path().join("shared_lib");
+
+        let mut ty = custom_server("ty", &LanguageServerSettings { command: "ty".into(), ..Default::default() });
+        configure_server(&mut ty, tmp.path(), tmp.path(), &settings);
+        configure_python_extra_paths(&mut ty, std::slice::from_ref(&dep));
+        let ty_opts = serde_json::to_value(ty.initialization_options.as_ref().unwrap()).unwrap();
+        assert_eq!(ty_opts["configuration"]["environment"]["python"], py.to_string_lossy().as_ref());
+        assert_eq!(ty_opts["configuration"]["environment"]["extra-paths"], json!([ide_core::ipc_path::to_ipc(&dep)]));
+
+        let mut pyrefly =
+            custom_server("pyrefly", &LanguageServerSettings { command: "pyrefly".into(), ..Default::default() });
+        configure_server(&mut pyrefly, tmp.path(), tmp.path(), &settings);
+        configure_python_extra_paths(&mut pyrefly, std::slice::from_ref(&dep));
+        let pf_opts = serde_json::to_value(pyrefly.initialization_options.as_ref().unwrap()).unwrap();
+        assert_eq!(pf_opts["python"]["pythonPath"], py.to_string_lossy().as_ref());
+        assert_eq!(pf_opts["python"]["analysis"]["extraPaths"], json!([ide_core::ipc_path::to_ipc(&dep)]));
     }
 }

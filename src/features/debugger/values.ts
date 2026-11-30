@@ -1,4 +1,5 @@
 /** Presentation helpers for debugger values. */
+import { pythonShownValue } from "./pythonValues";
 import { unityShownValue } from "./unityValues";
 
 export type ValueKind = "number" | "string" | "keyword" | "object" | "plain";
@@ -94,6 +95,8 @@ const ENTRY_KEY = /^("(?:[^"\\]|\\.)*"|[^:"]+?):(.*)$/s;
 export function shownValue(value: string, typeName: string | null | undefined): ShownValue {
   const unity = unityShownValue(value, typeName);
   if (unity) return unity;
+  const py = pythonShownValue(value, typeName);
+  if (py) return py;
   const plain = { label: typeName ? `{${typeName}}` : null, text: value };
   if (!typeName) return plain;
   if (typeName === "String" && /^".*"$/s.test(value)) return { label: null, text: value };

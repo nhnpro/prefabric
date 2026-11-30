@@ -174,7 +174,22 @@ export const BUILTIN_FILE_TEMPLATES: readonly FileTemplate[] = [
         label: "Class",
         body: "class $NAME$:\n    def __init__(self):\n        $END$\n",
       },
+      {
+        id: "dataclass",
+        label: "Dataclass",
+        body: "from dataclasses import dataclass\n\n\n@dataclass\nclass $NAME$:\n    $END$\n",
+      },
+      {
+        id: "protocol",
+        label: "Protocol",
+        body: "from typing import Protocol\n\n\nclass $NAME$(Protocol):\n    $END$\n",
+      },
       { id: "test", label: "Test (pytest)", body: '#parse("pytest Test Function")\n' },
+      {
+        id: "unittest",
+        label: "Test (unittest)",
+        body: "import unittest\n\n\nclass Test$NAME$(unittest.TestCase):\n    def test_$NAME$(self) -> None:\n        $END$\n",
+      },
       { id: "script", label: "Script", body: 'def main():\n    $END$\n\n\nif __name__ == "__main__":\n    main()\n' },
     ],
   },

@@ -2,7 +2,7 @@
 use crate::Host;
 use ide_command::command;
 use ide_core::{CancellationToken, DocId, IdeError, IdeResult, RequestId};
-use ide_workspace::dependencies::{DependencyVersionSource, DependencyVersions, cargo, go, maven, npm};
+use ide_workspace::dependencies::{DependencyVersionSource, DependencyVersions, cargo, go, maven, npm, python};
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -124,6 +124,31 @@ impl DependencyVersionSource for NpmRegistry {
     }
 }
 
+struct PyPiRegistry;
+impl DependencyVersionSource for PyPiRegistry {
+    fn id(&self) -> &'static str {
+        "pypi"
+    }
+
+    fn fetch(&self, package: &str, cancel: &CancellationToken) -> IdeResult<Vec<String>> {
+        let pkg = python::normalize_name(package).ok_or_else(|| IdeError::internal("invalid package name"))?;
+        let search_path = std::env::var_os("PATH").unwrap_or_default();
+        let text = ide_tools::Http::new(&search_path)?.https_only().get_text_limited(
+            &format!("https://pypi.org/pypi/{pkg}/json"),
+            Some(16 * 1024 * 1024),
+            cancel,
+        )?;
+        python::pypi_versions(&text).ok_or_else(|| IdeError::internal("invalid PyPI metadata"))
+    }
+}
+
+fn is_python_requirements(name: &str) -> bool {
+    name.ends_with(".txt")
+        && (name.starts_with("requirements")
+            || name.ends_with("-requirements.txt")
+            || name.ends_with("_requirements.txt"))
+}
+
 struct GoModules {
     root: PathBuf,
     env: BTreeMap<String, String>,
@@ -231,6 +256,29 @@ pub async fn dependency_versions(
                 };
                 let versions = cache.versions(&NpmRegistry, &dependency.package, &cancel)?;
                 return Ok(vec![DependencyVersions { dependency, versions, update: None }]);
+            }
+            if let Some(is_toml) = snap.path.file_name().and_then(|n| n.to_str()).and_then(|name| {
+                if name == "pyproject.toml" {
+                    Some(true)
+                } else if is_python_requirements(name) {
+                    Some(false)
+                } else {
+                    None
+                }
+            }) {
+                let mut out = Vec::new();
+                for dependency in python::dependencies(&snap.text, is_toml) {
+                    if offset.is_some_and(|pos| pos < dependency.from || pos > dependency.to) {
+                        continue;
+                    }
+                    if cancel.is_cancelled() {
+                        return Err(IdeError::cancelled());
+                    }
+                    let versions = cache.versions(&PyPiRegistry, &dependency.package, &cancel)?;
+                    let update = python::update(&dependency.requirement, &versions);
+                    out.push(DependencyVersions { dependency, versions, update });
+                }
+                return Ok(out);
             }
             if snap.path.file_name().is_none_or(|name| name != "Cargo.toml") {
                 return Ok(Vec::new());
