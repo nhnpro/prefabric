@@ -101,14 +101,52 @@ pub fn ruby_interpreter(root: &Path, s: &Settings) -> Option<PathBuf> {
     setting_path(root, &s.languages.ruby.interpreter).or_else(|| crate::ruby::project_ruby(root))
 }
 
+/// Reads the Node.js version pinned in `.nvmrc`, `.node-version`, or `package.json#volta.node`.
+pub fn pinned_node_version(root: &Path) -> Option<String> {
+    for dir in root.ancestors() {
+        for name in [".nvmrc", ".node-version"] {
+            if let Ok(text) = std::fs::read_to_string(dir.join(name))
+                && let Some(line) = text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#'))
+            {
+                let v = line.trim_start_matches(['v', 'V']);
+                if v.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+                    return Some(v.to_owned());
+                }
+            }
+        }
+        if let Ok(text) = std::fs::read_to_string(dir.join("package.json"))
+            && let Ok(doc) = serde_json::from_str::<Value>(&text)
+            && let Some(v) = doc.pointer("/volta/node").and_then(Value::as_str)
+        {
+            let v = v.trim().trim_start_matches(['v', 'V']);
+            if !v.is_empty() {
+                return Some(v.to_owned());
+            }
+        }
+    }
+    None
+}
+
+fn node_bin_for_version(version: &str) -> Option<PathBuf> {
+    let sdks = crate::discover::detect(crate::SdkKind::Node, None);
+    let matches = |v: &str| {
+        let v = v.trim_start_matches(['v', 'V']);
+        v == version || v.strip_prefix(version).is_some_and(|rest| rest.starts_with('.'))
+    };
+    sdks.into_iter()
+        .find(|s| s.version.as_deref().is_some_and(matches))
+        .and_then(|s| s.path.0.parent().map(Path::to_path_buf))
+}
+
 /// The configured `node` executable's directory, else the `bin` of the Node.js the
-/// project pins for mise / asdf.
+/// project pins for mise / asdf or `.nvmrc` / `.node-version` / `package.json#volta.node`.
 pub(crate) fn node_dir(root: &Path, s: &Settings) -> Option<PathBuf> {
     match setting_path(root, &s.languages.node.interpreter) {
         Some(p) => p.parent().map(Path::to_path_buf),
         None => pinned::pinned_install(root, Tool::Node)
             .map(|(dir, _)| dir.join("bin"))
-            .filter(|bin| bin.join(exe("node")).is_file()),
+            .filter(|bin| bin.join(exe("node")).is_file())
+            .or_else(|| pinned_node_version(root).and_then(|v| node_bin_for_version(&v))),
     }
 }
 

@@ -719,7 +719,7 @@ mod tests {
         // it); before the HTML server (hover, rename and symbols take the first).
         assert_eq!(
             names("typescript"),
-            ["vtsls", "typescript-language-server", "angular-language-server", "oxlint", "eslint"]
+            ["vtsls", "typescript-language-server", "deno", "angular-language-server", "biome", "oxlint", "eslint"]
         );
         assert_eq!(names("html"), ["angular-language-server", "vscode-html-language-server"]);
         for lang in ["typescript", "html"] {

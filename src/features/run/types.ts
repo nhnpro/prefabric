@@ -27,6 +27,7 @@ import { goBuildType, goTestType } from "./goTypes";
 
 import { dotnetProjectType, dotnetTestType } from "./dotnetTypes";
 import { cargoType } from "./cargoTypes";
+import { denoType, nodeType, vitestType } from "./tsTypes";
 import { rakeType, rspecType, rubyScriptType } from "./rubyTypes";
 import { djangoTestType } from "./djangoTypes";
 import { pythonType } from "./pythonTypes";
@@ -492,6 +493,9 @@ export const BUILTIN_TYPES: readonly RunConfigTypeContribution[] = [
   program,
   npm,
   bun,
+  nodeType,
+  denoType,
+  vitestType,
   gradle,
   maven,
   godot,
