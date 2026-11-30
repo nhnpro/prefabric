@@ -943,7 +943,7 @@ impl DebugManager {
                 .unwrap_or_else(|| vec!["build".into()]);
             let filter = cargo::CargoFilter::from_json(cargo.get("filter"));
             let sink = owner.sink.clone();
-            let program = cargo::build(&cwd, &cargo_args, &filter, move |line| {
+            let program = cargo::build(&cwd, &cargo_args, &config.env, &filter, move |line| {
                 sink.emit(ide_core::IdeEvent::Debug {
                     session: id,
                     event: ide_core::event::DebugEvent::Output { category: "console".into(), output: line },

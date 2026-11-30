@@ -54,6 +54,7 @@ import { activate as ssh } from "./ssh";
 import { activate as lspMessages } from "./lsp-messages";
 import { activate as remoteDev } from "./remote-dev";
 import { activate as unity } from "./unity";
+import { activate as rust } from "./rust";
 import { activate as whatsNew } from "./whats-new";
 
 type Activate = () => void | (() => void);
@@ -110,6 +111,7 @@ const features: Array<[string, Activate]> = [
   ["lsp-messages", lspMessages],
   ["remote-dev", remoteDev],
   ["unity", unity],
+  ["rust", rust],
 ];
 
 function activateAll(what: string, list: Array<[string, Activate]>): () => void {

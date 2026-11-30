@@ -26,6 +26,7 @@ import { tomcatType } from "./tomcat";
 import { goBuildType, goTestType } from "./goTypes";
 
 import { dotnetProjectType, dotnetTestType } from "./dotnetTypes";
+import { cargoType } from "./cargoTypes";
 import { denoType, nodeType, vitestType } from "./tsTypes";
 import { rakeType, rspecType, rubyScriptType } from "./rubyTypes";
 import { djangoTestType } from "./djangoTypes";
@@ -508,6 +509,7 @@ export const BUILTIN_TYPES: readonly RunConfigTypeContribution[] = [
   phpunitType,
   dotnetProjectType,
   dotnetTestType,
+  cargoType,
   unityTestType,
   goBuildType,
   goTestType,

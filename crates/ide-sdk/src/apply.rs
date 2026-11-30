@@ -158,7 +158,7 @@ pub(crate) fn php_dir(root: &Path, s: &Settings) -> Option<PathBuf> {
 }
 
 /// The configured Rust toolchain's `bin` directory and rustup toolchain name.
-pub(crate) fn rust_bin(root: &Path, s: &Settings) -> Option<(PathBuf, Option<String>)> {
+pub fn rust_bin(root: &Path, s: &Settings) -> Option<(PathBuf, Option<String>)> {
     let dir = setting_path(root, &s.languages.rust.toolchain)?;
     let bin = if dir.join("bin").join(exe("rustc")).is_file() || dir.join("bin").join(exe("cargo")).is_file() {
         dir.join("bin")
@@ -1254,6 +1254,27 @@ pub fn configure_server(cfg: &mut LanguageServerConfig, root: &Path, server_root
         }
         if !extra_args.is_empty() {
             layer.insert("rustfmt".into(), json!({ "extraArgs": extra_args }));
+        }
+        let mut cargo_layer = serde_json::Map::new();
+        if let Some(features) = non_empty(&r.cargo_features) {
+            if features.eq_ignore_ascii_case("all") {
+                cargo_layer.insert("features".into(), json!("all"));
+            } else {
+                let list: Vec<&str> =
+                    features.split(|c: char| c == ',' || c.is_whitespace()).filter(|s| !s.is_empty()).collect();
+                if !list.is_empty() {
+                    cargo_layer.insert("features".into(), json!(list));
+                }
+            }
+        }
+        if let Some(target) = non_empty(&r.cargo_target) {
+            cargo_layer.insert("target".into(), json!(target));
+        }
+        if !cargo_layer.is_empty() {
+            layer.insert("cargo".into(), Value::Object(cargo_layer));
+        }
+        if !r.proc_macros {
+            layer.insert("procMacro".into(), json!({ "enable": false }));
         }
         if !layer.is_empty() {
             merge_init_options(cfg, Value::Object(layer));

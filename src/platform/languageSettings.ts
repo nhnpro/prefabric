@@ -189,6 +189,9 @@ export interface LanguagesValid {
     checkOnSave: boolean;
     checkCommand: "check" | "clippy";
     rustfmtArgs: string;
+    cargoFeatures: string;
+    cargoTarget: string;
+    procMacros: boolean;
   };
   go: {
     goroot: string;
@@ -299,7 +302,16 @@ export const DEFAULT_LANGUAGES: LanguagesValid = {
   zig: { zig: "" },
   node: { runTarget: "", interpreter: "", packageManager: "", runtime: "" },
   php: { runTarget: "", interpreter: "", languageLevel: "", includePaths: [], stubs: [], phpstanConfig: "" },
-  rust: { toolchain: "", stdlib: "", checkOnSave: true, checkCommand: "check", rustfmtArgs: "" },
+  rust: {
+    toolchain: "",
+    stdlib: "",
+    checkOnSave: true,
+    checkCommand: "check",
+    rustfmtArgs: "",
+    cargoFeatures: "",
+    cargoTarget: "",
+    procMacros: true,
+  },
   go: {
     goroot: "",
     gopath: "",
@@ -462,6 +474,9 @@ export function validateLanguages(raw: unknown): LanguagesValid {
       checkOnSave: bool(rust.checkOnSave, d.rust.checkOnSave),
       checkCommand: oneOf(rust.checkCommand, ["check", "clippy"] as const, d.rust.checkCommand),
       rustfmtArgs: typeof rust.rustfmtArgs === "string" ? rust.rustfmtArgs : d.rust.rustfmtArgs,
+      cargoFeatures: typeof rust.cargoFeatures === "string" ? rust.cargoFeatures : d.rust.cargoFeatures,
+      cargoTarget: text(rust.cargoTarget, d.rust.cargoTarget),
+      procMacros: bool(rust.procMacros, d.rust.procMacros),
     },
     go: {
       goroot: text(go.goroot, d.go.goroot),

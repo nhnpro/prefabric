@@ -35,6 +35,7 @@ mod plugin_requests;
 mod pull;
 pub mod reference_providers;
 mod roslyn;
+mod rust_analyzer;
 mod scope;
 mod server;
 mod tcp;
@@ -58,6 +59,7 @@ pub use launch::{LaunchError, Launcher, ProcessLauncher};
 pub use message_requests::answer as answer_message_request;
 pub use notebook::{NotebookCell, NotebookCellDoc, cell_uri};
 pub use plugin_requests::plugin_method_allowed;
+pub use rust_analyzer::ExpandedMacro;
 pub use scope::{CandidateFiles, CandidateFn, CandidateQuery, MAX_CANDIDATES};
 pub use uri::{is_virtual_uri, path_to_uri_string, uri_target, uri_to_path};
 
