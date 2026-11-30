@@ -355,6 +355,10 @@ fn python(config: &RunConfig, dir: &Path, out: &Path, py: wrap::PythonCommand) -
             Some("uv") => vec![s("uv"), s("add"), s("--dev"), s("coverage")],
             Some("poetry") => vec![s("poetry"), s("add"), s("--group"), s("dev"), s("coverage")],
             Some("pdm") => vec![s("pdm"), s("add"), s("-d"), s("coverage")],
+            Some("pixi") => vec![s("pixi"), s("add"), s("--feature"), s("dev"), s("coverage")],
+            Some("pipenv") => vec![s("pipenv"), s("install"), s("--dev"), s("coverage")],
+            Some("rye") => vec![s("rye"), s("add"), s("--dev"), s("coverage")],
+            Some("hatch") => vec![s("hatch"), s("run"), s("pip"), s("install"), s("coverage")],
             _ => with(&["-m", "pip", "install", "coverage"]),
         };
         return missing(

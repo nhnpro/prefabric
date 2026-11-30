@@ -118,7 +118,7 @@ function extension(doc: EditorDocContext): Extension {
                 range: offsetsToRange(text, dependency.from, dependency.to),
                 severity: "info",
                 message: tx`A newer version is available: ${latest}`,
-                source: "Cargo",
+                source: dependencySource(doc.path),
                 code: null,
               },
             ];
@@ -204,12 +204,21 @@ function versionCompletion(doc: EditorDocContext): Extension {
   return EditorState.languageData.of(() => [{ openideaCompletion: completion }]);
 }
 
+const PYTHON_MANIFEST = /(?:^|\/)(?:pyproject\.toml|requirements[^/]*\.txt|[^/]+[-_]requirements\.txt)$/;
+
+function dependencySource(path: string): string {
+  if (PYTHON_MANIFEST.test(path)) return "PyPI";
+  if (/(?:^|\/)package\.json$/.test(path)) return "npm";
+  return "Cargo";
+}
+
 export function activate(): () => void {
   return registerEditorContribution({
     id: "dependency-versions",
     extensions: (doc) => {
       if (doc.virtual || doc.readOnly) return [];
-      if (/(?:^|\/)(?:Cargo\.toml|package\.json)$/.test(doc.path)) return extension(doc);
+      if (/(?:^|\/)(?:Cargo\.toml|package\.json)$/.test(doc.path) || PYTHON_MANIFEST.test(doc.path))
+        return extension(doc);
       if (/(?:^|\/)go\.mod$/.test(doc.path)) return versionCompletion(doc);
       return [];
     },

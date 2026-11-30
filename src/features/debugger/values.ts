@@ -1,4 +1,5 @@
 /** Presentation helpers for debugger values. */
+import { pythonShownValue } from "./pythonValues";
 import { unityShownValue } from "./unityValues";
 import { languageShownValue } from "./langValues";
 import { tsShownValue } from "./tsValues";
@@ -96,6 +97,8 @@ const ENTRY_KEY = /^("(?:[^"\\]|\\.)*"|[^:"]+?):(.*)$/s;
 export function shownValue(value: string, typeName: string | null | undefined): ShownValue {
   const unity = unityShownValue(value, typeName);
   if (unity) return unity;
+  const py = pythonShownValue(value, typeName);
+  if (py) return py;
   const lang = languageShownValue(value, typeName);
   if (lang) return lang;
   const ts = tsShownValue(value, typeName);

@@ -31,6 +31,7 @@ import { denoType, nodeType, vitestType } from "./tsTypes";
 import { rakeType, rspecType, rubyScriptType } from "./rubyTypes";
 import { djangoTestType } from "./djangoTypes";
 import { pythonType } from "./pythonTypes";
+import { unittestType } from "./unittestTypes";
 import { phpunitType } from "./phpunitTypes";
 import { unityTestType } from "./unityTypes";
 import { UNITY_CONFIG_KIND } from "./unity";
@@ -502,6 +503,7 @@ export const BUILTIN_TYPES: readonly RunConfigTypeContribution[] = [
   flutterType,
   pythonType,
   pytest,
+  unittestType,
   rubyScriptType,
   rakeType,
   rspecType,
@@ -568,6 +570,7 @@ export function withParams(config: RunConfig, params: Record<string, string>, ty
     ...(config.kind === "dotnet-test" ||
     config.kind === "unity-test" ||
     config.kind === "django-test" ||
+    config.kind === "unittest" ||
     config.kind === "phpunit" ||
     config.kind === "junit" ||
     config.kind === "rspec"

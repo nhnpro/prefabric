@@ -9513,5 +9513,13 @@
   "Optional rust-analyzer cargo.target triple, e.g. wasm32-unknown-unknown.": "可选的 rust-analyzer cargo.target 三元组，例如 wasm32-unknown-unknown。",
   "Host target": "宿主目标",
   "Enable procedural macro expansion": "启用过程宏展开",
-  "Expand attribute and derive macros in rust-analyzer (procMacro.enable).": "在 rust-analyzer 中展开属性宏与派生宏 (procMacro.enable)。"
+  "Expand attribute and derive macros in rust-analyzer (procMacro.enable).": "在 rust-analyzer 中展开属性宏与派生宏 (procMacro.enable)。",
+  "Python tests (unittest)": "Python 测试 (unittest)",
+  "Run Python tests with unittest": "使用 unittest 运行 Python 测试",
+  "tests.test_app": "tests.test_app",
+  "Module, class or dotted test path; empty runs unittest discover": "模块、类或点分测试路径；留空则运行 unittest discover",
+  "File pattern": "文件模式",
+  "test*.py": "test*.py",
+  "Filename glob for unittest discover (-p)": "用于 unittest discover 的文件名通配模式 (-p)",
+  "e.g. -f --locals": "例如 -f --locals"
 }

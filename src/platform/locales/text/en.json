@@ -3170,5 +3170,13 @@
   "Optional rust-analyzer cargo.target triple, e.g. wasm32-unknown-unknown.": "Optional rust-analyzer cargo.target triple, e.g. wasm32-unknown-unknown.",
   "Host target": "Host target",
   "Enable procedural macro expansion": "Enable procedural macro expansion",
-  "Expand attribute and derive macros in rust-analyzer (procMacro.enable).": "Expand attribute and derive macros in rust-analyzer (procMacro.enable)."
+  "Expand attribute and derive macros in rust-analyzer (procMacro.enable).": "Expand attribute and derive macros in rust-analyzer (procMacro.enable).",
+  "Python tests (unittest)": "Python tests (unittest)",
+  "Run Python tests with unittest": "Run Python tests with unittest",
+  "tests.test_app": "tests.test_app",
+  "Module, class or dotted test path; empty runs unittest discover": "Module, class or dotted test path; empty runs unittest discover",
+  "File pattern": "File pattern",
+  "test*.py": "test*.py",
+  "Filename glob for unittest discover (-p)": "Filename glob for unittest discover (-p)",
+  "e.g. -f --locals": "e.g. -f --locals"
 }

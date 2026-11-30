@@ -141,7 +141,7 @@ pub struct PythonCommand {
 /// `uv run pytest …` style command lines. `None` when no Python is involved.
 pub fn python_command(config: &RunConfig) -> Option<PythonCommand> {
     let tokens: Vec<String> = std::iter::once(config.command.clone()).chain(config.args.iter().cloned()).collect();
-    let manager = ["uv", "poetry", "pipenv", "pdm", "hatch", "rye"]
+    let manager = ["uv", "poetry", "pipenv", "pdm", "hatch", "rye", "pixi"]
         .into_iter()
         .find(|m| program_name(&tokens[0]) == *m)
         .map(str::to_owned);

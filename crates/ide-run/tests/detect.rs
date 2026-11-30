@@ -602,6 +602,30 @@ fn python_projects() {
     assert_eq!(ids(&c), ["python:module:app"]);
 }
 
+#[test]
+fn python_web_and_unittest() {
+    let py = if cfg!(windows) { "python" } else { "python3" };
+    let dir = project(&[
+        ("requirements.txt", "fastapi\nuvicorn\n"),
+        ("main.py", "from fastapi import FastAPI\napp = FastAPI()\n"),
+        ("tests/test_api.py", "import unittest\n"),
+    ]);
+    let c = detect(dir.path());
+    assert_eq!(ids(&c), ["python:fastapi", "python:unittest"]);
+    assert_eq!(cmdline(find(&c, "python:fastapi")), format!("{py} -m uvicorn main:app --reload"));
+    let ut = find(&c, "python:unittest");
+    assert_eq!(cmdline(ut), format!("{py} -m unittest discover"));
+    assert_eq!(ut.kind, "unittest");
+    assert!(ut.is_test);
+    assert_eq!(ut.debug_adapter.as_deref(), Some("debugpy"));
+
+    let dir =
+        project(&[("requirements.txt", "flask\n"), ("app.py", "from flask import Flask\napp = Flask(__name__)\n")]);
+    let c = detect(dir.path());
+    assert_eq!(ids(&c), ["python:flask"]);
+    assert_eq!(cmdline(find(&c, "python:flask")), format!("{py} -m flask --app app run --debug"));
+}
+
 #[cfg(unix)]
 #[test]
 fn python_virtualenv() {
