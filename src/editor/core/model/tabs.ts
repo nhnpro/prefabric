@@ -248,7 +248,7 @@ export function togglePin(s: TabsState, paneId: string, tabId: string): TabsStat
   return withPane(s, { ...pane, tabs: rest });
 }
 
-function removeTabs(s: TabsState, paneId: string, ids: Set<string>): TabsState {
+export function removeTabs(s: TabsState, paneId: string, ids: Set<string>): TabsState {
   if (!ids.size) return s;
   let pane = paneOf(s, paneId);
   const closed: ClosedTab[] = [];
@@ -377,22 +377,34 @@ export function enforceTabLimit(
   keep?: string,
   isProtected?: (tab: Tab) => boolean,
 ): TabsState {
-  let next = s;
-  for (;;) {
-    const pane = next.panes[paneId];
-    if (!pane || limit <= 0) return next;
-    const closable = pane.tabs.filter((t) => !t.pinned && t.id !== keep && t.id !== pane.active && !isProtected?.(t));
-    if (pane.tabs.filter((t) => !t.pinned).length <= limit || !closable.length) return next;
-    const lruOrder = [...closable].sort((a, b) => rank(pane, b) - rank(pane, a));
-    const victim = (policy === "unchanged" ? lruOrder.find((t) => !isDirty(t)) : undefined) ?? lruOrder[0]!;
-    next = removeTabs(next, paneId, new Set([victim.id]));
+  const pane = s.panes[paneId];
+  if (!pane || limit <= 0) return s;
+  let unpinned = 0;
+  const closable: Tab[] = [];
+  for (const t of pane.tabs) {
+    if (!t.pinned) {
+      unpinned++;
+      if (t.id !== keep && t.id !== pane.active && !isProtected?.(t)) closable.push(t);
+    }
   }
-}
-
-/** Larger = used longer ago (never activated counts as oldest). */
-function rank(pane: Pane, tab: Tab): number {
-  const i = pane.mru.indexOf(tab.id);
-  return i < 0 ? Number.MAX_SAFE_INTEGER : i;
+  const excess = unpinned - limit;
+  if (excess <= 0 || !closable.length) return s;
+  const mruRank = new Map<string, number>();
+  for (let i = 0; i < pane.mru.length; i++) mruRank.set(pane.mru[i]!, i);
+  const rankOf = (id: string) => mruRank.get(id) ?? Number.MAX_SAFE_INTEGER;
+  closable.sort((a, b) => rankOf(b.id) - rankOf(a.id));
+  const victims = new Set<string>();
+  if (policy === "unchanged") {
+    for (const t of closable) {
+      if (victims.size >= excess) break;
+      if (!isDirty(t)) victims.add(t.id);
+    }
+  }
+  for (const t of closable) {
+    if (victims.size >= excess) break;
+    victims.add(t.id);
+  }
+  return removeTabs(s, paneId, victims);
 }
 
 /** Editor Tabs › Sort tabs alphabetically: orders the pinned and the other tabs of a pane by `title`. */

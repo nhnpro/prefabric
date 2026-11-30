@@ -81,6 +81,7 @@ import {
   paneOf,
   promoteTab,
   removePane,
+  removeTabs,
   reopenClosed,
   setActivePane,
   splitAtEdge,
@@ -536,21 +537,26 @@ export class EditorController implements SlotHost {
         slot.dispose();
       }
     }
-    const bars = Object.entries(useFindBars.getState()).filter(([id, bar]) => bar && !live.has(id));
-    if (bars.length) useFindBars.setState(Object.fromEntries(bars.map(([id]) => [id, undefined])));
-    for (const id of Object.keys(useTabErrors.getState()))
-      if (!live.has(id))
-        useTabErrors.setState((s) => {
-          const n = { ...s };
-          delete n[id];
-          return n;
-        }, true);
+    const barsState = useFindBars.getState();
+    const deadBars = Object.keys(barsState).filter((id) => !live.has(id));
+    if (deadBars.length) {
+      const nextBars = { ...barsState };
+      for (const id of deadBars) delete nextBars[id];
+      useFindBars.setState(nextBars, true);
+    }
+    const errState = useTabErrors.getState();
+    const deadErrors = Object.keys(errState).filter((id) => !live.has(id));
+    if (deadErrors.length) {
+      const nextErrors = { ...errState };
+      for (const id of deadErrors) delete nextErrors[id];
+      useTabErrors.setState(nextErrors, true);
+    }
 
+    const open = openKeys(next);
     // Save only a document that remains open. A discarded/closing document must
     // never be saved by the tab removal that follows its close decision.
     if (this.autoSave() && !this.closeSession) {
       const saved = new Set<string>();
-      const open = openKeys(next);
       for (const [paneId, pane] of Object.entries(prev.panes)) {
         const now = next.panes[paneId];
         if (pane.active && now && now.active !== pane.active) {
@@ -574,6 +580,8 @@ export class EditorController implements SlotHost {
     if (slot !== this.activeSlot) this.setActiveSlot(slot, tab);
     this.publishContext();
     for (const id of this.restoredTabs) if (!live.has(id)) this.restoredTabs.delete(id);
+    for (const path of this.restoredViews.keys()) if (!open.has(fileKey(path))) this.restoredViews.delete(path);
+    for (const key of this.lastActive.keys()) if (!open.has(key)) this.lastActive.delete(key);
     this.scheduleSessionSave();
   }
 
@@ -1459,8 +1467,14 @@ export class EditorController implements SlotHost {
    * and the async ones are protected alike.
    */
   private enforcePaneTabLimit(paneId: string, keep?: string, liveKeys?: ReadonlySet<string>) {
+    const pane = useTabs.getState().panes[paneId];
+    const limit = editorPrefs().tabs.tabLimit;
+    if (!pane || limit <= 0) return Promise.resolve(true);
+    let unpinned = 0;
+    for (const t of pane.tabs) if (!t.pinned) unpinned++;
+    if (unpinned <= limit) return Promise.resolve(true);
     const kinds = useContributions.getState().editorKinds;
-    const busyCapable = (useTabs.getState().panes[paneId]?.tabs ?? []).filter((t) => kinds.get(t.input.kind)?.isBusy);
+    const busyCapable = pane.tabs.filter((t) => kinds.get(t.input.kind)?.isBusy);
     const evict = (busy: ReadonlySet<string>) => {
       const prefs = editorPrefs().tabs;
       // A tab whose kind reports a running process is never evicted: that would end it unasked.
@@ -1599,6 +1613,9 @@ export class EditorController implements SlotHost {
       Object.values(initial.panes).flatMap((p) => p.tabs.filter((t) => !remainingIds.has(t.id)).map((t) => t.id)),
     );
     const emptyPanes = paneIds(initial).filter((id) => !planned.panes[id] && !initial.panes[id]?.tabs.length);
+    if (!targets.size && !emptyPanes.length && !options.beforeRemove && !options.clearHistory) {
+      return Promise.resolve(true);
+    }
     // Closing the active diff leaves it as a place, so Back reopens it.
     const active = this.activeInput();
     if (
@@ -1612,10 +1629,17 @@ export class EditorController implements SlotHost {
       const prepared: CustomDocument[] = [];
       const currentRemoval = (s: TabsState) => {
         let next = s;
-        for (const [paneId, pane] of Object.entries(s.panes))
-          for (const tab of pane.tabs)
-            if (targets.has(tab.id) && next.panes[paneId] && !options.protect?.(tab))
-              next = closeTab(next, paneId, tab.id);
+        for (const [paneId, pane] of Object.entries(s.panes)) {
+          if (!next.panes[paneId]) continue;
+          let paneTargets: Set<string> | null = null;
+          for (const tab of pane.tabs) {
+            if (targets.has(tab.id) && !options.protect?.(tab)) {
+              paneTargets ??= new Set();
+              paneTargets.add(tab.id);
+            }
+          }
+          if (paneTargets) next = removeTabs(next, paneId, paneTargets);
+        }
         for (const id of emptyPanes)
           if (next.panes[id]?.tabs.length === 0 && paneIds(next).length > 1) next = removePane(next, id);
         return next;
@@ -2039,19 +2063,33 @@ export class EditorController implements SlotHost {
         if (path && removed.some((root) => path === root || path.startsWith(`${root}/`)))
           inputs.set(tab.input.key, tab.input);
       }
+    const keysToClose = new Set<string>();
     for (const input of inputs.values()) {
       if (inputDirty(input, kinds) === true || (input.path && this.manager.get(input.path)?.getMeta().dirty)) continue;
-      // A pending output/edit can make the document dirty before this queued
-      // removal runs. Recheck then; external deletion never discards edits.
-      void this.removeGuarded((s) => closeKey(s, input.key), {
-        protect: (tab) =>
-          inputDirty(tab.input, kinds) === true || !!(tab.input.path && useDocMeta.getState()[tab.input.path]?.dirty),
-      });
+      keysToClose.add(input.key);
       if (input.path) {
         this.nav.removePath(input.path);
         this.edits.removePath(input.path);
       }
     }
+    if (!keysToClose.size) return;
+    // A pending output/edit can make a document dirty before this queued
+    // removal runs. Recheck then; external deletion never discards edits.
+    void this.removeGuarded(
+      (s) => {
+        let next = s;
+        for (const [paneId, pane] of Object.entries(s.panes)) {
+          const ids = new Set<string>();
+          for (const tab of pane.tabs) if (keysToClose.has(tab.input.key)) ids.add(tab.id);
+          if (ids.size) next = removeTabs(next, paneId, ids);
+        }
+        return next;
+      },
+      {
+        protect: (tab) =>
+          inputDirty(tab.input, kinds) === true || !!(tab.input.path && useDocMeta.getState()[tab.input.path]?.dirty),
+      },
+    );
   }
 
   // --- service helpers ------------------------------------------------------------------

@@ -47,6 +47,7 @@ import {
   showContextMenu,
   registerDropTarget,
   FILES_DRAG,
+  type IconName,
   type TabItem,
   type TabsDnd,
 } from "@/ui";
@@ -178,15 +179,30 @@ function PaneView({ paneId }: { paneId: string }) {
   const kinds = useContributions((s) => s.editorKinds);
   const titleRevision = useEditorTabTitles((s) => s.revision);
   const tabs = useMemo(() => pane?.tabs ?? [], [pane]);
-  const paths = tabs.map((t) => t.input.path ?? "");
+  const paths = useMemo(() => tabs.map((t) => t.input.path ?? ""), [tabs]);
   const textDirty = useDocMeta(useShallow((s) => paths.map((p) => !!s[p]?.dirty)));
-  useEditorDocumentRevision();
-  const dirty = tabs.map((tab, i) => inputDirty(tab.input, kinds) ?? textDirty[i] ?? false);
-  const colors = useFileDecorations(useShallow(() => paths.map((p) => (p ? (getFileDecoration(p)?.color ?? "") : ""))));
-  const tints = useFileDecorations(useShallow(() => paths.map((p) => (p ? (getFileDecoration(p)?.tint ?? "") : ""))));
-  const tabLabels = useFileDecorations(useShallow(() => paths.map((p) => getFileDecoration(p)?.tabTitle)));
-  const tabIcons = useFileDecorations(useShallow(() => paths.map((p) => getFileDecoration(p)?.tabIcon)));
-  const errors = useFileDecorations(useShallow(() => paths.map((p) => !!p && !!getFileDecoration(p)?.error)));
+  const docRevision = useEditorDocumentRevision();
+  const dirty = useMemo(() => {
+    void docRevision;
+    return tabs.map((tab, i) => inputDirty(tab.input, kinds) ?? textDirty[i] ?? false);
+  }, [tabs, kinds, textDirty, docRevision]);
+  // One pass over `getFileDecoration(p)` per path instead of 5 separate passes per decoration tick.
+  const decoFields = useFileDecorations(
+    useShallow(() => {
+      const out: (string | boolean | undefined)[] = new Array(paths.length * 5);
+      for (let i = 0; i < paths.length; i++) {
+        const p = paths[i]!;
+        const d = p ? getFileDecoration(p) : undefined;
+        const base = i * 5;
+        out[base] = d?.color ?? "";
+        out[base + 1] = d?.tint ?? "";
+        out[base + 2] = d?.tabTitle;
+        out[base + 3] = d?.tabIcon;
+        out[base + 4] = !!p && !!d?.error;
+      }
+      return out;
+    }),
+  );
   const fileColors = useFileColors("editorTabs");
 
   const hints = useTitleHints();
@@ -196,22 +212,32 @@ function PaneView({ paneId }: { paneId: string }) {
   const { showExtension, markModified, showCloseButton, showFileIcon, showDirectoryForNonUnique, showFullPathOnHover } =
     tabPrefs;
 
-  const files = useFilePresentations(
-    tabs.flatMap((t) => (t.input.kind === "file" && t.input.path ? [t.input.path] : [])),
+  const filePaths = useMemo(
+    () => tabs.flatMap((t) => (t.input.kind === "file" && t.input.path ? [t.input.path] : [])),
+    [tabs],
   );
+  const files = useFilePresentations(filePaths);
   const items: TabItem[] = useMemo(() => {
     // A kind's title may change without the tab state (a renamed agent task).
     void titleRevision;
     const names = tabs.map((t) => tabTitle(t.input, kinds));
+    const nameCounts = new Map<string, number>();
+    for (const n of names) nameCounts.set(n, (nameCounts.get(n) ?? 0) + 1);
     return tabs.map((t, i) => {
+      const base = i * 5;
+      const color = decoFields[base] as string;
+      const tint = decoFields[base + 1] as string;
+      const tabLabel = decoFields[base + 2] as string | undefined;
+      const tabDecoIcon = decoFields[base + 3] as IconName | undefined;
+      const hasError = decoFields[base + 4] as boolean;
       const full = names[i]!;
       const dot = full.lastIndexOf(".");
-      const name = tabLabels[i] ?? (t.input.kind === "file" && !showExtension && dot > 0 ? full.slice(0, dot) : full);
+      const name = tabLabel ?? (t.input.kind === "file" && !showExtension && dot > 0 ? full.slice(0, dot) : full);
       const dupe = !showDirectoryForNonUnique
         ? null
         : t.input.kind === "file" && t.input.path
           ? (hints.get(t.input.path) ?? null)
-          : names.filter((n) => n === name).length > 1 && t.input.path
+          : (nameCounts.get(name) ?? 0) > 1 && t.input.path
             ? (gitRevisionOf(t.input.path)?.revision.slice(0, 8) ?? basename(dirname(t.input.path)))
             : null;
       const kindMark = tabTrailing(t.input, kinds);
@@ -229,19 +255,18 @@ function PaneView({ paneId }: { paneId: string }) {
         text: dupe ? `${name} — ${dupe}` : name,
         icon: showFileIcon
           ? t.input.kind === "file" && t.input.path
-            ? (tabIcons[i] ?? file?.icon)
+            ? (tabDecoIcon ?? file?.icon)
             : tabIcon(t.input, kinds)
           : undefined,
         italic: t.preview,
-        error: t.input.kind === "file" && errors[i],
+        error: t.input.kind === "file" && hasError,
         modified: dirty[i],
         // IDEA: hiding the close button is visual only. Keep close gestures
         // (middle click, Shift+click, Delete) alive when its position is None.
         showCloseButton,
-        color: colors[i] || undefined,
-        tint:
-          tints[i] || (fileColors && t.input.kind === "file" && t.input.path ? fileColors(t.input.path) : undefined),
-        tintStrength: tints[i] ? undefined : "var(--file-tint-strength)",
+        color: color || undefined,
+        tint: tint || (fileColors && t.input.kind === "file" && t.input.path ? fileColors(t.input.path) : undefined),
+        tintStrength: tint ? undefined : "var(--file-tint-strength)",
         tooltip: virtualTooltip(t.input) ?? (showFullPathOnHover ? (t.input.path ?? name) : undefined),
         trailing:
           kindMark || pin ? (
@@ -258,11 +283,7 @@ function PaneView({ paneId }: { paneId: string }) {
     kinds,
     titleRevision,
     dirty,
-    colors,
-    errors,
-    tints,
-    tabLabels,
-    tabIcons,
+    decoFields,
     fileColors,
     hints,
     showExtension,
@@ -497,12 +518,22 @@ function PaneContent({ paneId, tab, tabsVisible }: { paneId: string; tab: Tab; t
 const KEPT_TABS = 5;
 
 function keptTabs(tabs: Tab[], mru: string[], kinds: Map<string, EditorKindContribution>): Tab[] {
-  const recent = mru
-    .map((id) => tabs.find((t) => t.id === id))
-    .filter((t): t is Tab => !!t && !!kinds.get(t.input.kind)?.keepAlive)
-    .slice(0, KEPT_TABS);
+  const byId = new Map<string, Tab>();
+  for (const t of tabs) {
+    if (kinds.get(t.input.kind)?.keepAlive) byId.set(t.id, t);
+  }
+  if (!byId.size) return [];
+  const recent = new Set<Tab>();
+  for (const id of mru) {
+    const t = byId.get(id);
+    if (t) {
+      recent.add(t);
+      if (recent.size >= KEPT_TABS) break;
+    }
+  }
+  if (!recent.size) return [];
   // In tab order, so switching tabs doesn't move their DOM (which would lose scroll offsets).
-  return tabs.filter((t) => recent.includes(t));
+  return tabs.filter((t) => recent.has(t));
 }
 
 /**

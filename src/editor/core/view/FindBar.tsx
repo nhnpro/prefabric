@@ -108,8 +108,67 @@ const activeTab = (paneId: string) => useTabs.getState().panes[paneId]?.active ?
 
 const tabTargets = new Map<string, FindTarget>();
 
+let watchingTabs = false;
+
+function deleteRecordKeys<T>(
+  store: { getState: () => Record<string, T>; setState: (s: Record<string, T>, replace: true) => void },
+  removed: readonly string[],
+) {
+  const cur = store.getState();
+  let hit = false;
+  for (const id of removed) {
+    if (id in cur) {
+      hit = true;
+      break;
+    }
+  }
+  if (!hit) return;
+  const next = { ...cur };
+  for (const id of removed) delete next[id];
+  store.setState(next, true);
+}
+
+function watchTabCloses() {
+  if (watchingTabs) return;
+  watchingTabs = true;
+  useTabs.subscribe((next) => {
+    if (
+      !tabTargets.size &&
+      !openSelections.size &&
+      !Object.keys(useFindSessions.getState()).length &&
+      !Object.keys(useFindCounts.getState()).length &&
+      !Object.keys(useFindScoped.getState()).length
+    ) {
+      return;
+    }
+    const live = new Set<string>();
+    for (const p of Object.values(next.panes)) for (const t of p.tabs) live.add(t.id);
+    const dead: string[] = [];
+    for (const id of tabTargets.keys()) {
+      if (!live.has(id)) {
+        tabTargets.delete(id);
+        dead.push(id);
+      }
+    }
+    for (const id of openSelections.keys()) {
+      if (!live.has(id)) {
+        openSelections.delete(id);
+        dead.push(id);
+      }
+    }
+    for (const id of Object.keys(useFindSessions.getState())) if (!live.has(id)) dead.push(id);
+    for (const id of Object.keys(useFindCounts.getState())) if (!live.has(id)) dead.push(id);
+    for (const id of Object.keys(useFindScoped.getState())) if (!live.has(id)) dead.push(id);
+    if (!dead.length) return;
+    deleteRecordKeys(useFindSessions, dead);
+    deleteRecordKeys(useFindCounts, dead);
+    deleteRecordKeys(useFindScoped, dead);
+  });
+}
+
 /** The editor of a tab: each tab has its own bar, like IDEA's per-editor search session. */
 function tabTarget(tabId: string): FindTarget {
+  watchTabCloses();
   let target = tabTargets.get(tabId);
   if (!target) {
     target = {
@@ -477,7 +536,10 @@ export function FindPanel({ target, version, replace, seq, onReplaceShown, onClo
     () => () => {
       if (target.isOpen()) return;
       target.view()?.dispatch({ effects: [setFindOpen.of(false)] });
-      useFindSessions.setState({ [target.id]: undefined });
+      deleteRecordKeys(useFindSessions, [target.id]);
+      deleteRecordKeys(useFindCounts, [target.id]);
+      deleteRecordKeys(useFindScoped, [target.id]);
+      openSelections.delete(target.id);
       tabTargets.delete(target.id);
     },
     [target],

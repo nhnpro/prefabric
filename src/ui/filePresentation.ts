@@ -1,6 +1,7 @@
 /** Visible-file JVM presentation: one bounded IPC batch, shared cache and watcher. */
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { create } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 import { fileIconName, useFileIconRevision, type IconName } from "./icons";
 import { call, commands, isTauri, onIdeEvent, type JvmPresentation } from "@/platform/ipc";
 import { basename, relativePath, useProject } from "@/platform/project";
@@ -172,28 +173,44 @@ export function useFilePresentation(path: string, mtime?: number | null) {
 
 /** Tab strips resolve their mounted file tabs through the same batch as tree rows. */
 export function useFilePresentations(paths: readonly string[]) {
-  const key = JSON.stringify(paths);
+  const mounted = useRef(new Map<string, () => void>());
   useEffect(() => {
-    const disposers = (JSON.parse(key) as string[]).map(mount);
-    return () => disposers.forEach((dispose) => dispose());
-  }, [key]);
-  const entries = cache((s) => s.entries);
+    const active = mounted.current;
+    const next = new Set(paths);
+    for (const [p, dispose] of active) {
+      if (!next.has(p)) {
+        dispose();
+        active.delete(p);
+      }
+    }
+    for (const p of next) {
+      if (!active.has(p)) active.set(p, mount(p));
+    }
+  }, [paths]);
+  useEffect(() => {
+    const active = mounted.current;
+    return () => {
+      for (const dispose of active.values()) dispose();
+      active.clear();
+    };
+  }, []);
+  // Subscribe only to the entries for `paths` so unrelated Project View tree expansions don't re-render tab strips.
+  const infos = cache(useShallow((s) => paths.map((p) => s.entries.get(p))));
   const iconRevision = useFileIconRevision();
   const roots = useEffectiveRoots();
   const root = useProject((s) => s.project?.root ?? null);
   const build = useProjectPresentation();
-  return useMemo(
-    () =>
-      new Map(
-        (JSON.parse(key) as string[]).map((path) => [
-          path,
-          {
-            icon: presentationIcon(path, entries.get(path), roots, root, build.spring),
-            deprecated: !!entries.get(path)?.deprecated,
-          },
-        ]),
-      ),
+  return useMemo(() => {
+    const out = new Map<string, { icon: IconName; deprecated: boolean }>();
+    for (let i = 0; i < paths.length; i++) {
+      const path = paths[i]!;
+      const info = infos[i];
+      out.set(path, {
+        icon: presentationIcon(path, info, roots, root, build.spring),
+        deprecated: !!info?.deprecated,
+      });
+    }
+    return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- iconRevision: the file icon theme changed
-    [key, entries, roots, root, build.spring, iconRevision],
-  );
+  }, [paths, infos, roots, root, build.spring, iconRevision]);
 }

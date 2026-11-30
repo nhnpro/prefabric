@@ -44,7 +44,9 @@ export function HiddenTabsPopup({
   useLayoutEffect(() => {
     const viewport = scroller.current;
     if (!viewport) return;
+    let raf = 0;
     const measure = () => {
+      raf = 0;
       const left = viewport.getBoundingClientRect().left + viewport.clientLeft;
       const right = left + viewport.clientWidth;
       const before: TabItem[] = [];
@@ -58,15 +60,16 @@ export function HiddenTabsPopup({
       if (!before.length && !after.length) onDismiss();
       setRows(before.length && after.length ? [...before, null, ...after] : [...before, ...after]);
     };
+    const schedule = () => {
+      if (!raf) raf = requestAnimationFrame(measure);
+    };
     measure();
-    viewport.addEventListener("scroll", measure);
-    const observer = new ResizeObserver(measure);
+    viewport.addEventListener("scroll", schedule, { passive: true });
+    const observer = new ResizeObserver(schedule);
     observer.observe(viewport);
-    for (const button of buttons.current.values()) {
-      if (button.parentElement) observer.observe(button.parentElement);
-    }
     return () => {
-      viewport.removeEventListener("scroll", measure);
+      if (raf) cancelAnimationFrame(raf);
+      viewport.removeEventListener("scroll", schedule);
       observer.disconnect();
     };
   }, [buttons, items, onDismiss, scroller]);
