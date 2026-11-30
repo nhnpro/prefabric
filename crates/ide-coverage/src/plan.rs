@@ -74,6 +74,7 @@ pub fn prepare(root: &Path, config: &RunConfig, out: &Path) -> CoveragePrepared 
         "go" => unsupported("Go coverage is collected by `go test`; run a test configuration with coverage."),
         "mvn" | "mvnw" => maven(config, &dir),
         "gradle" | "gradlew" => gradle(config, &dir, out),
+        "bun" if first == "test" => bun_test(config, &dir, out),
         "npm" | "pnpm" | "yarn" | "bun" => npm(root, config, &dir, out),
         "node" | "npx" | "tsx" | "ts-node" => c8(root, config, &dir, out),
         "ruby" | "bundle" | "rake" | "rspec" | "rails" => ruby(root, config, &dir, out),
@@ -86,6 +87,18 @@ pub fn prepare(root: &Path, config: &RunConfig, out: &Path) -> CoveragePrepared 
             None => unsupported(format!("No coverage runner is known for '{}'.", config.name)),
         },
     }
+}
+
+fn bun_test(config: &RunConfig, dir: &Path, out: &Path) -> CoveragePrepared {
+    let mut args =
+        vec![s("test"), s("--coverage"), s("--coverage-reporter=lcov"), format!("--coverage-dir={}", path(out))];
+    args.extend(config.args[1..].iter().cloned());
+    let report = CoverageReportSpec::Lcov {
+        runner: s("bun test"),
+        path: out.join("lcov.info").into(),
+        base: dir.to_path_buf().into(),
+    };
+    ready("bun test", config, config.command.clone(), args, report)
 }
 
 fn cargo(config: &RunConfig, dir: &Path, out: &Path) -> CoveragePrepared {
@@ -181,12 +194,26 @@ const SHELL_META: &[char] = &['&', '|', ';', '<', '>', '$', '`', '"', '\'', '(',
 fn npm(root: &Path, config: &RunConfig, dir: &Path, out: &Path) -> CoveragePrepared {
     let pm = program_name(&config.command);
     let Some((name, script)) = wrap::npm_script(config, dir) else {
-        return unsupported("Coverage runs package.json scripts that use vitest or jest.");
+        return unsupported("Coverage runs package.json scripts that use vitest, jest, bun test, or node --test.");
     };
     let tokens: Vec<&str> = script.split_whitespace().collect();
+    if tokens.first() == Some(&"bun") && tokens.get(1) == Some(&"test") && !script.contains(SHELL_META) {
+        let mut synthetic = config.clone();
+        synthetic.command = s("bun");
+        synthetic.args = tokens[1..].iter().map(|t| s(t)).chain(wrap::passthrough_args(config)).collect();
+        return bun_test(&synthetic, dir, out);
+    }
+    if tokens.first() == Some(&"node") && tokens.contains(&"--test") && !script.contains(SHELL_META) {
+        let mut synthetic = config.clone();
+        synthetic.command = s("node");
+        synthetic.args = tokens[1..].iter().map(|t| s(t)).chain(wrap::passthrough_args(config)).collect();
+        return c8(root, &synthetic, dir, out);
+    }
     let runner_at = tokens.iter().position(|t| matches!(*t, "vitest" | "jest"));
     let Some(runner_at) = runner_at else {
-        return unsupported(format!("The '{name}' script does not run vitest or jest: {script}"));
+        return unsupported(format!(
+            "The '{name}' script does not run vitest, jest, bun test, or node --test: {script}"
+        ));
     };
     let runner = tokens[runner_at];
     let lcov = out.join("lcov.info");

@@ -59,6 +59,8 @@ export function frameworkFor(config: Pick<RunConfig, "kind" | "command" | "args"
     case "npm":
     case "deno":
     case "bun":
+    case "vitest":
+    case "node":
       return "js";
     case "pytest":
       return "pytest";
@@ -85,7 +87,7 @@ export function frameworkFor(config: Pick<RunConfig, "kind" | "command" | "args"
   }
   if (/(^|[/\\])dotnet(?:\.exe)?$/i.test(config.command) && config.args[0] === "test") return "dotnet";
   if (/\bcargo\b/.test(cmd)) return "cargo";
-  if (/\b(jest|vitest|npm|pnpm|yarn|bun|npx|deno)\b/.test(cmd)) return "js";
+  if (/\b(jest|vitest|npm|pnpm|yarn|bun|npx|deno)\b/.test(cmd) || /\bnode\b.*--test\b/.test(cmd)) return "js";
   if (/\bpytest\b/.test(cmd)) return "pytest";
   if (/\bmanage\.py test\b/.test(cmd)) return "unittest";
   if (/(^|[/\\\s])(phpunit|pest)(\.phar|\.bat)?(\s|$)/.test(cmd)) return "phpunit";

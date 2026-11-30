@@ -143,7 +143,7 @@ pub fn classify(
         // Only JVMs started with a JDWP agent can be attached to.
         return jdwp_address(&p.args).and_then(|a| make(AttachKind::Java, "java-debug", Some(a)));
     }
-    if base == "node" || base == "nodejs" {
+    if matches!(base, "node" | "nodejs" | "deno" | "bun") {
         return make(AttachKind::Node, "js-debug", inspect_address(&p.args));
     }
     if is_python(&name) {
