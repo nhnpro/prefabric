@@ -269,11 +269,14 @@ export function Tabs({
     [vertical],
   );
 
-  const tabIds = items.map((it) => it.id).join("\n");
+  const ioRef = useRef<IntersectionObserver | null>(null);
+  const observedRef = useRef<Set<Element>>(new Set());
+
   useEffect(() => {
     const root = scrollRef.current;
     if (!root || typeof IntersectionObserver === "undefined") return;
     const seen = inView.current;
+    const observed = observedRef.current;
     const io = new IntersectionObserver(
       (entries) => {
         for (const e of entries) {
@@ -283,31 +286,73 @@ export function Tabs({
       },
       { root, threshold: 1 },
     );
-    for (const tab of tabRefs.current.values()) if (tab.parentElement) io.observe(tab.parentElement);
+    ioRef.current = io;
+    for (const tab of tabRefs.current.values()) {
+      const el = tab.parentElement;
+      if (el) {
+        io.observe(el);
+        observed.add(el);
+      }
+    }
     return () => {
       io.disconnect();
+      ioRef.current = null;
+      observed.clear();
       seen.clear();
     };
+  }, []);
+
+  const tabIds = items.map((it) => it.id).join("\n");
+  useEffect(() => {
+    const io = ioRef.current;
+    if (!io) return;
+    const observed = observedRef.current;
+    const seen = inView.current;
+    const current = new Set<Element>();
+    for (const tab of tabRefs.current.values()) {
+      const el = tab.parentElement;
+      if (el) current.add(el);
+    }
+    for (const el of observed) {
+      if (!current.has(el)) {
+        io.unobserve(el);
+        observed.delete(el);
+        seen.delete(el);
+      }
+    }
+    for (const el of current) {
+      if (!observed.has(el)) {
+        io.observe(el);
+        observed.add(el);
+      }
+    }
   }, [tabIds]);
+
+  const measureOverflow = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    // A vertical strip shows its scrollbar instead of the overflow dropdown.
+    const overflowing = !vertical && el.scrollWidth > el.clientWidth + 1;
+    setOverflow(overflowing);
+    if (!overflowing && hiddenTabsOnly) closeMenu();
+    // A resize (e.g. the editor area narrowing) must scroll the active tab back
+    // into view instead of leaving its close button clipped until a tab switch.
+    revealTab(latest.current.activeId, true);
+  }, [vertical, hiddenTabsOnly, closeMenu, revealTab]);
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    // A vertical strip shows its scrollbar instead of the overflow dropdown.
-    const measure = () => {
-      const overflowing = !vertical && el.scrollWidth > el.clientWidth + 1;
-      setOverflow(overflowing);
-      if (!overflowing && hiddenTabsOnly) closeMenu();
-      // A resize (e.g. the editor area narrowing) must scroll the active tab back
-      // into view instead of leaving its close button clipped until a tab switch.
-      revealTab(latest.current.activeId, true);
-    };
-    measure();
+    measureOverflow();
     if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(measure);
+    const ro = new ResizeObserver(measureOverflow);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [items.length, revealTab, vertical, hiddenTabsOnly, closeMenu]);
+  }, [measureOverflow]);
+
+  useLayoutEffect(() => {
+    measureOverflow();
+  }, [items.length, measureOverflow]);
 
   useEffect(() => {
     // The whole tab (label + close button) into view, without scrolling any outer container.
@@ -350,13 +395,16 @@ export function Tabs({
     e.preventDefault();
   };
 
-  const menuItems: MenuItem[] = items.map((t) => ({
-    id: t.id,
-    label: given(t.text ?? (typeof t.label === "string" ? t.label : t.id)),
-    icon: t.icon,
-    checked: t.id === activeId ? true : undefined,
-    run: () => onSelect(t.id),
-  }));
+  const menuItems: MenuItem[] =
+    !hiddenTabsOnly && menuOpen
+      ? items.map((t) => ({
+          id: t.id,
+          label: given(t.text ?? (typeof t.label === "string" ? t.label : t.id)),
+          icon: t.icon,
+          checked: t.id === activeId ? true : undefined,
+          run: () => onSelect(t.id),
+        }))
+      : [];
 
   // IDEA: a tab dragged within its strip leaves an empty slot the other tabs make room for;
   // a tab dragged in from another strip shows an insertion line instead.

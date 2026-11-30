@@ -845,7 +845,8 @@ export class DocumentManager {
         if (s.contributions === prev) return;
         prev = s.contributions;
         this.contributionsVersion++;
-        for (const m of this.byPath.values()) for (const slot of m.slots) slot.syncContributions();
+        // Background slots sync lazily on mount() via contributionsVersion.
+        for (const m of this.byPath.values()) for (const slot of m.slots) if (slot.view) slot.syncContributions();
       }),
     );
     void loadLanguageInfos(this.backend);
@@ -961,7 +962,26 @@ export class DocumentManager {
    * discarded them). Untitled buffers follow the window and stay.
    */
   releaseProjectDocuments() {
-    for (const model of [...this.byPath.values()]) if (!isUntitledUri(model.path)) this.forget(model);
+    const models = [...this.byPath.values()].filter((m) => !isUntitledUri(m.path));
+    if (!models.length) return;
+    const paths: string[] = [];
+    for (const model of models) {
+      model.dispose();
+      this.byPath.delete(model.path);
+      this.byId.delete(model.doc);
+      paths.push(model.path);
+    }
+    useDocMeta.setState((s) => {
+      const next = { ...s };
+      for (const p of paths) delete next[p];
+      return next;
+    }, true);
+    useOutline.setState((s) => {
+      const next = { ...s };
+      for (const p of paths) delete next[p];
+      return next;
+    }, true);
+    for (const model of models) _emitEditorEvent({ type: "docClosed", doc: model.doc, path: model.path });
   }
 
   private forget(model: DocModel) {
@@ -990,7 +1010,7 @@ export class DocumentManager {
     const errors: unknown[] = [];
     await Promise.all(
       [...this.byPath.values()]
-        .filter((m) => !(skipUntitled && isUntitledUri(m.path)))
+        .filter((m) => !(skipUntitled && isUntitledUri(m.path)) && (m.getMeta().dirty || !m.sync.idle))
         .map((m) =>
           m.save(reason).catch((e) => {
             // The notification shows the message only; the log keeps the stack for reports.
