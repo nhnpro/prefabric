@@ -349,8 +349,11 @@ impl Documents {
         let mut unsaved = HashMap::new();
         for id in self.open_documents() {
             self.with_doc(id, |state| {
+                if !state.dirty {
+                    return Ok(());
+                }
                 let file = text_path(&state.path)?;
-                if state.dirty && paths.iter().any(|path| file.starts_with(path)) && differs_from_disk(state)? {
+                if paths.iter().any(|path| file.starts_with(path)) && differs_from_disk(state)? {
                     unsaved.insert(file, saved_bytes(state)?);
                 }
                 Ok(())

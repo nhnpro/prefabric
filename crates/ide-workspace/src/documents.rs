@@ -255,7 +255,21 @@ impl Documents {
     /// Re-decode only clean properties buffers after the conversion setting changes.
     /// Runs on the host's blocking pool; dirty documents retain their current codec.
     pub fn reload_properties(&self) {
-        for id in self.open_documents() {
+        let defaults = self.file_defaults();
+        let candidates: Vec<DocId> = {
+            let slots: Vec<(DocId, Slot)> =
+                self.registry.lock().docs.iter().map(|(id, e)| (*id, e.slot.clone())).collect();
+            slots
+                .into_iter()
+                .filter_map(|(id, slot)| {
+                    let st = slot.lock();
+                    let enabled = defaults.native_to_ascii_for(&st.path);
+                    (!st.closed && !st.dirty && st.uri.is_none() && !st.binary && enabled != st.native_to_ascii)
+                        .then_some(id)
+                })
+                .collect()
+        };
+        for id in candidates {
             let result = self.with_doc(id, |st| {
                 let enabled = self.file_defaults().native_to_ascii_for(&st.path);
                 if st.dirty || st.uri.is_some() || st.binary || enabled == st.native_to_ascii {
@@ -276,6 +290,9 @@ impl Documents {
     }
 
     pub fn native_to_ascii_for(&self, path: &Path) -> bool {
+        if !path.extension().is_some_and(|e| e == "properties") {
+            return false;
+        }
         if let Some(id) = self.by_path(path)
             && let Ok(enabled) = self.with_doc(id, |st| Ok(st.native_to_ascii))
         {
@@ -390,21 +407,27 @@ impl Documents {
         }
     }
 
-    fn lookup(reg: &Registry, path: &Path) -> Option<DocId> {
+    fn lookup_with_canonical(reg: &Registry, path: &Path, canonical: Option<&Path>) -> Option<DocId> {
         if let Some(id) = reg.by_key.get(path) {
             return Some(*id);
         }
-        if reg.docs.is_empty() {
-            return None;
-        }
-        dunce::canonicalize(path).ok().and_then(|c| reg.by_key.get(&c).copied())
+        canonical.and_then(|c| reg.by_key.get(c).copied())
     }
 
     /// Opens (or re-references) the document at `path`.
     pub fn open(&self, path: &Path) -> IdeResult<DocumentInfo> {
+        let canonical = {
+            let reg = self.registry.lock();
+            if reg.docs.is_empty() || reg.by_key.contains_key(path) {
+                None
+            } else {
+                drop(reg);
+                dunce::canonicalize(path).ok().filter(|c| c != path)
+            }
+        };
         {
             let _operation = self.operations.lock();
-            if let Some(info) = self.reopen(path) {
+            if let Some(info) = self.reopen_with_canonical(path, canonical.as_deref()) {
                 return Ok(info);
             }
         }
@@ -471,19 +494,22 @@ impl Documents {
             closed: false,
             uri: None,
         };
+        let keys = keys_for(path);
         let _operation = self.operations.lock();
         let slot: Slot = Arc::new(Mutex::new(state));
         let st = slot.lock();
         let id = {
             let mut reg = self.registry.lock();
-            if Self::lookup(&reg, path).is_some() {
+            let canonical = keys.get(1).map(PathBuf::as_path);
+            if Self::lookup_with_canonical(&reg, path, canonical).is_some() {
                 // Lost a race with a concurrent open of the same file.
                 drop(reg);
                 drop(st);
-                return self.reopen(path).ok_or_else(|| IdeError::internal("document vanished while opening"));
+                return self
+                    .reopen_with_canonical(path, canonical)
+                    .ok_or_else(|| IdeError::internal("document vanished while opening"));
             }
             let id = DocId::next();
-            let keys = keys_for(path);
             for k in &keys {
                 reg.by_key.insert(k.clone(), id);
             }
@@ -637,9 +663,13 @@ impl Documents {
     }
 
     fn reopen(&self, path: &Path) -> Option<DocumentInfo> {
+        self.reopen_with_canonical(path, None)
+    }
+
+    fn reopen_with_canonical(&self, path: &Path, canonical: Option<&Path>) -> Option<DocumentInfo> {
         let slot = {
             let mut reg = self.registry.lock();
-            let id = Self::lookup(&reg, path)?;
+            let id = Self::lookup_with_canonical(&reg, path, canonical)?;
             let entry = reg.docs.get_mut(&id)?;
             entry.refs += 1;
             (id, entry.slot.clone())
@@ -894,13 +924,10 @@ impl Documents {
             return Err(IdeError::invalid("cannot save over an untitled buffer"));
         }
         let target = absolute(target);
+        if let Some(other) = self.by_path(&target)
+            && other != doc
         {
-            let reg = self.registry.lock();
-            if let Some(other) = Self::lookup(&reg, &target)
-                && other != doc
-            {
-                return Err(IdeError::invalid(format!("{} is already open", target.display())));
-            }
+            return Err(IdeError::invalid(format!("{} is already open", target.display())));
         }
         self.with_doc(doc, |st| {
             if st.uri.is_none() || !is_untitled(&st.path) {
@@ -966,9 +993,16 @@ impl Documents {
 
     /// Saves every dirty document; reports the first failure after trying all.
     pub fn save_all(&self) -> IdeResult<()> {
-        let ids: Vec<DocId> = self.registry.lock().docs.keys().copied().collect();
+        let slots: Vec<(DocId, Slot)> = self.registry.lock().docs.iter().map(|(id, e)| (*id, e.slot.clone())).collect();
+        let dirty_ids: Vec<DocId> = slots
+            .into_iter()
+            .filter_map(|(id, slot)| {
+                let st = slot.lock();
+                (!st.closed && st.dirty).then_some(id)
+            })
+            .collect();
         let mut first_err = None;
-        for id in ids {
+        for id in dirty_ids {
             match self.save(id) {
                 Ok(()) => {}
                 Err(e) if e.kind == ErrorKind::NotFound && self.slot(id).is_err() => {} // closed meanwhile
@@ -1006,6 +1040,16 @@ impl Documents {
                 large: st.large,
                 text: st.doc.text(),
             })
+        })
+    }
+
+    /// Version and language of a document when it is not marked `large`, without copying its text.
+    pub fn syntax_key_if_small(&self, doc: DocId) -> IdeResult<Option<(u32, LanguageId)>> {
+        self.with_doc(doc, |st| {
+            if st.large {
+                return Ok(None);
+            }
+            Ok(Some((st.doc.version(), st.language.clone())))
         })
     }
 
@@ -1058,7 +1102,20 @@ impl Documents {
     }
 
     pub fn by_path(&self, path: &Path) -> Option<DocId> {
-        Self::lookup(&self.registry.lock(), path)
+        {
+            let reg = self.registry.lock();
+            if let Some(id) = reg.by_key.get(path) {
+                return Some(*id);
+            }
+            if reg.docs.is_empty() {
+                return None;
+            }
+        }
+        let canonical = dunce::canonicalize(path).ok()?;
+        if canonical == path {
+            return None;
+        }
+        self.registry.lock().by_key.get(&canonical).copied()
     }
 
     /// Current text of an open document; `None` if not open (callers read disk).

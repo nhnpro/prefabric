@@ -17,12 +17,16 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Instant;
 use tree_sitter::{InputEdit, Point, Tree};
 
 /// At most this many trees are kept; the least recently used are dropped.
-pub const MAX_CACHED_TREES: usize = 24;
+pub const MAX_CACHED_TREES: usize = 64;
+
+/// Soft source-text byte budget across cached trees; least-recently-used trees
+/// are dropped when exceeded (the most recently queried tree is always kept).
+pub const MAX_CACHED_BYTES: usize = 32 * 1024 * 1024;
 
 /// Counters for diagnostics (`app_metrics`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -84,6 +88,8 @@ impl Memo {
 pub struct SyntaxCache {
     syntax: Arc<Syntax>,
     entries: Mutex<HashMap<DocId, Arc<Mutex<Entry>>>>,
+    cached_trees: AtomicUsize,
+    cached_bytes: AtomicUsize,
     hits: AtomicU64,
     incremental: AtomicU64,
     full: AtomicU64,
@@ -109,6 +115,8 @@ impl SyntaxCache {
         Self {
             syntax,
             entries: Mutex::default(),
+            cached_trees: AtomicUsize::new(0),
+            cached_bytes: AtomicUsize::new(0),
             hits: AtomicU64::new(0),
             incremental: AtomicU64::new(0),
             full: AtomicU64::new(0),
@@ -117,6 +125,35 @@ impl SyntaxCache {
 
     pub fn syntax(&self) -> &Arc<Syntax> {
         &self.syntax
+    }
+
+    fn store_tree(&self, e: &mut Entry, tree: Tree, lang: &LanguageId, text_bytes: usize) {
+        let had_tree = e.tree.is_some();
+        let prev_bytes = e.text_bytes;
+        e.tree = Some(tree);
+        e.stale = false;
+        e.lang = lang.clone();
+        e.text_bytes = text_bytes;
+        if !had_tree {
+            self.cached_trees.fetch_add(1, Ordering::Relaxed);
+        }
+        if text_bytes >= prev_bytes {
+            self.cached_bytes.fetch_add(text_bytes - prev_bytes, Ordering::Relaxed);
+        } else {
+            self.cached_bytes.fetch_sub(prev_bytes - text_bytes, Ordering::Relaxed);
+        }
+    }
+
+    fn drop_tree(&self, e: &mut Entry) -> bool {
+        let dropped = e.tree.take().is_some();
+        let prev_bytes = std::mem::replace(&mut e.text_bytes, 0);
+        if dropped {
+            self.cached_trees.fetch_sub(1, Ordering::Relaxed);
+        }
+        if prev_bytes > 0 {
+            self.cached_bytes.fetch_sub(prev_bytes, Ordering::Relaxed);
+        }
+        dropped
     }
 
     /// Starts tracking a document. Nothing is parsed until the first query.
@@ -130,7 +167,10 @@ impl SyntaxCache {
             last_used: Instant::now(),
             memo: Memo::default(),
         };
-        self.entries.lock().insert(doc, Arc::new(Mutex::new(entry)));
+        if let Some(old) = self.entries.lock().insert(doc, Arc::new(Mutex::new(entry))) {
+            let mut e = old.lock();
+            self.drop_tree(&mut e);
+        }
     }
 
     /// Applies the byte edits that took the document to `version`.
@@ -139,7 +179,7 @@ impl SyntaxCache {
         let mut e = slot.lock();
         if e.version.wrapping_add(1) != version {
             // Missed an edit: the tree cannot be trusted any more.
-            e.tree = None;
+            self.drop_tree(&mut e);
         } else if let Some(tree) = e.tree.as_mut() {
             for edit in edits {
                 tree.edit(&input_edit(edit));
@@ -150,7 +190,10 @@ impl SyntaxCache {
     }
 
     pub fn close(&self, doc: DocId) {
-        self.entries.lock().remove(&doc);
+        if let Some(slot) = self.entries.lock().remove(&doc) {
+            let mut e = slot.lock();
+            self.drop_tree(&mut e);
+        }
     }
 
     /// Drops every cached tree (documents stay tracked). Returns how many were dropped.
@@ -160,9 +203,8 @@ impl SyntaxCache {
             .iter()
             .filter(|s| {
                 let mut e = s.lock();
-                e.text_bytes = 0;
                 e.memo = Memo::default();
-                e.tree.take().is_some()
+                self.drop_tree(&mut e)
             })
             .count()
     }
@@ -184,6 +226,40 @@ impl SyntaxCache {
             }
         }
         stats
+    }
+
+    /// Returns a memoized outline for `(doc, lang, version)` without requiring the document text.
+    pub fn peek_outline(&self, doc: DocId, lang: &LanguageId, version: u32) -> Option<Vec<OutlineItem>> {
+        self.peek_memo(doc, lang, version, |m| &m.outline)
+    }
+
+    /// Returns a memoized folding list for `(doc, lang, version)` without requiring the document text.
+    pub fn peek_folding(&self, doc: DocId, lang: &LanguageId, version: u32) -> Option<Vec<FoldRange>> {
+        self.peek_memo(doc, lang, version, |m| &m.folding)
+    }
+
+    /// Returns memoized syntax highlights for `(doc, lang, version)` without requiring the document text.
+    pub fn peek_highlights(&self, doc: DocId, lang: &LanguageId, version: u32) -> Option<SyntaxHighlights> {
+        self.peek_memo(doc, lang, version, |m| &m.highlights).map(SyntaxHighlights::new)
+    }
+
+    fn peek_memo<T: Clone>(
+        &self,
+        doc: DocId,
+        lang: &LanguageId,
+        version: u32,
+        slot: impl Fn(&Memo) -> &Option<Arc<Vec<T>>>,
+    ) -> Option<Vec<T>> {
+        let entry = self.entries.lock().get(&doc).cloned()?;
+        let mut e = entry.lock();
+        if e.memo.is_for(version, lang)
+            && let Some(hit) = slot(&e.memo).clone()
+        {
+            e.last_used = Instant::now();
+            self.hits.fetch_add(1, Ordering::Relaxed);
+            return Some((*hit).clone());
+        }
+        None
     }
 
     pub fn outline(&self, doc: DocId, lang: &LanguageId, version: u32, text: &str) -> Vec<OutlineItem> {
@@ -259,11 +335,13 @@ impl SyntaxCache {
             if e.memo.is_for(version, lang)
                 && let Some(hit) = slot(&mut e.memo).clone()
             {
+                e.last_used = Instant::now();
                 self.hits.fetch_add(1, Ordering::Relaxed);
                 return (*hit).clone();
             }
         }
         let Some(result) = compute() else { return Vec::new() };
+        let mut stored_without_tree = false;
         if let Some(e) = &entry {
             let mut e = e.lock();
             // Containers without their own grammar memoize their web outline too.
@@ -271,8 +349,13 @@ impl SyntaxCache {
             if e.version == version
                 && (e.tree.is_some() || (e.lang == *lang && self.syntax.web_grammar_name(lang) == Some("html")))
             {
+                e.last_used = Instant::now();
                 *slot(e.memo.at(version, lang)) = Some(Arc::new(result.clone()));
+                stored_without_tree = e.tree.is_none();
             }
+        }
+        if stored_without_tree && self.entries.lock().len() > MAX_CACHED_TREES {
+            self.evict_treeless_memos(doc);
         }
         result
     }
@@ -358,42 +441,82 @@ impl SyntaxCache {
                 if let Some(slot) = &slot {
                     let mut e = slot.lock();
                     if e.version == version {
-                        e.tree = Some(tree.clone());
-                        e.stale = false;
-                        e.lang = lang.clone();
-                        e.text_bytes = text.len();
+                        self.store_tree(&mut e, tree.clone(), lang, text.len());
                     }
                 }
-                self.evict(doc);
+                if self.cached_trees.load(Ordering::Relaxed) > MAX_CACHED_TREES
+                    || self.cached_bytes.load(Ordering::Relaxed) > MAX_CACHED_BYTES
+                {
+                    self.evict(doc);
+                }
                 tree
             }
         };
         Ok((g, tree))
     }
 
-    /// Keeps at most [`MAX_CACHED_TREES`] trees, never evicting `keep`.
+    /// Keeps at most [`MAX_CACHED_TREES`] trees within [`MAX_CACHED_BYTES`] total
+    /// source bytes, never evicting `keep`.
     fn evict(&self, keep: DocId) {
+        self.evict_to(keep, MAX_CACHED_TREES, MAX_CACHED_BYTES);
+    }
+
+    fn evict_to(&self, keep: DocId, max_trees: usize, max_bytes: usize) {
         let slots: Vec<(DocId, Arc<Mutex<Entry>>)> =
             self.entries.lock().iter().map(|(id, s)| (*id, s.clone())).collect();
-        let mut with_tree: Vec<(Instant, DocId, &Arc<Mutex<Entry>>)> = slots
-            .iter()
-            .filter(|(id, _)| *id != keep)
-            .filter_map(|(id, s)| {
-                let e = s.lock();
-                e.tree.is_some().then_some((e.last_used, *id, s))
-            })
-            .collect();
-        let limit = MAX_CACHED_TREES.saturating_sub(1);
-        if with_tree.len() <= limit {
+        let mut keep_bytes = 0usize;
+        let mut with_tree: Vec<(Instant, usize, &Arc<Mutex<Entry>>)> = Vec::new();
+        for (id, s) in &slots {
+            let e = s.lock();
+            if e.tree.is_some() {
+                if *id == keep {
+                    keep_bytes = e.text_bytes;
+                } else {
+                    with_tree.push((e.last_used, e.text_bytes, s));
+                }
+            }
+        }
+        let limit = max_trees.saturating_sub(1);
+        let mut total_bytes = keep_bytes + with_tree.iter().map(|(_, bytes, _)| *bytes).sum::<usize>();
+        if with_tree.len() <= limit && total_bytes <= max_bytes {
             return;
         }
         with_tree.sort_by_key(|(t, _, _)| *t);
-        let excess = with_tree.len() - limit;
-        for (_, _, s) in with_tree.into_iter().take(excess) {
+        let mut remaining = with_tree.len();
+        for (_, bytes, s) in with_tree {
+            if remaining <= limit && total_bytes <= max_bytes {
+                break;
+            }
             let mut e = s.lock();
-            e.tree = None;
-            e.text_bytes = 0;
-            e.memo = Memo::default();
+            if self.drop_tree(&mut e) {
+                e.memo = Memo::default();
+            }
+            remaining -= 1;
+            total_bytes = total_bytes.saturating_sub(bytes);
+        }
+    }
+
+    /// Caps web-container memos (which hold no tree) at [`MAX_CACHED_TREES`],
+    /// dropping least-recently-used memos so many open SFC tabs stay bounded.
+    fn evict_treeless_memos(&self, keep: DocId) {
+        let slots: Vec<(DocId, Arc<Mutex<Entry>>)> =
+            self.entries.lock().iter().map(|(id, s)| (*id, s.clone())).collect();
+        let mut memos: Vec<(Instant, &Arc<Mutex<Entry>>)> = slots
+            .iter()
+            .filter(|(id, _)| *id != keep)
+            .filter_map(|(_, s)| {
+                let e = s.lock();
+                (e.tree.is_none() && e.memo.key.is_some()).then_some((e.last_used, s))
+            })
+            .collect();
+        let limit = MAX_CACHED_TREES.saturating_sub(1);
+        if memos.len() <= limit {
+            return;
+        }
+        memos.sort_by_key(|(t, _)| *t);
+        let excess = memos.len() - limit;
+        for (_, s) in memos.into_iter().take(excess) {
+            s.lock().memo = Memo::default();
         }
     }
 }
@@ -564,5 +687,57 @@ mod tests {
         let hits = stats.hits;
         cache.outline(*ids.last().unwrap(), &rust(), 0, SRC);
         assert_eq!(cache.stats().hits, hits + 1);
+    }
+
+    #[test]
+    fn peek_memo_answers_without_text_and_refreshes_lru() {
+        let cache = cache();
+        let ids: Vec<DocId> = (0..MAX_CACHED_TREES + 2).map(|_| DocId::next()).collect();
+        let first = ids[0];
+        cache.open(first, &rust(), 0);
+        let expected_outline = cache.outline(first, &rust(), 0, SRC);
+        let expected_folds = cache.folding(first, &rust(), 0, SRC);
+        assert_eq!(cache.peek_outline(first, &rust(), 0), Some(expected_outline.clone()));
+        assert_eq!(cache.peek_folding(first, &rust(), 0), Some(expected_folds.clone()));
+        assert_eq!(cache.peek_outline(first, &rust(), 1), None);
+
+        // Open MAX_CACHED_TREES - 1 more documents, then refresh `first` via peek_outline
+        // so it becomes the most recently used before triggering eviction.
+        for &id in &ids[1..MAX_CACHED_TREES] {
+            cache.open(id, &rust(), 0);
+            cache.outline(id, &rust(), 0, SRC);
+        }
+        assert_eq!(cache.peek_outline(first, &rust(), 0), Some(expected_outline.clone()));
+        for &id in &ids[MAX_CACHED_TREES..] {
+            cache.open(id, &rust(), 0);
+            cache.outline(id, &rust(), 0, SRC);
+        }
+        // `first` survived eviction because `peek_outline` updated its `last_used`.
+        assert_eq!(cache.peek_outline(first, &rust(), 0), Some(expected_outline));
+        assert_eq!(cache.stats().trees as usize, MAX_CACHED_TREES);
+        assert_eq!(cache.cached_trees.load(Ordering::Relaxed), MAX_CACHED_TREES);
+        assert_eq!(cache.cached_bytes.load(Ordering::Relaxed) as u64, cache.stats().tree_text_bytes);
+    }
+
+    #[test]
+    fn byte_budget_evicts_oldest_trees_while_keeping_active_doc() {
+        let cache = cache();
+        let big = format!("{}fn end() {{}}\n", "const X: u32 = 1;\n".repeat(400));
+        let ids: Vec<DocId> = (0..6).map(|_| DocId::next()).collect();
+        for &id in &ids {
+            cache.open(id, &rust(), 0);
+            cache.outline(id, &rust(), 0, &big);
+        }
+        assert_eq!(cache.stats().trees, 6);
+        let budget = big.len() * 3;
+        cache.evict_to(*ids.last().unwrap(), MAX_CACHED_TREES, budget);
+        let stats = cache.stats();
+        assert_eq!(stats.trees, 3);
+        assert!(stats.tree_text_bytes as usize <= budget);
+        assert_eq!(cache.cached_trees.load(Ordering::Relaxed), 3);
+        assert_eq!(cache.cached_bytes.load(Ordering::Relaxed) as u64, stats.tree_text_bytes);
+        // Active document is kept; oldest documents were dropped.
+        assert!(cache.peek_outline(*ids.last().unwrap(), &rust(), 0).is_some());
+        assert!(cache.peek_outline(ids[0], &rust(), 0).is_none());
     }
 }

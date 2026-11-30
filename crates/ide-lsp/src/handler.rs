@@ -363,7 +363,7 @@ impl ClientHandler {
         if self.server.name == crate::compose::SERVER {
             // Maven resource-filtering placeholders (`@profileActive@`) parse as invalid
             // YAML but are replaced before the file is ever read: their parser error is noise.
-            let text = mgr.docs.lock().values().find(|d| d.path == path).map(|d| d.text.as_str().to_owned());
+            let text = mgr.docs.lock().first_by_path(&path).map(|d| d.text.as_str().to_owned());
             if let Some(text) = text {
                 params.diagnostics.retain(|d| !crate::maven_placeholder::false_positive(&text, d));
             }
@@ -376,16 +376,22 @@ impl ClientHandler {
         if !mgr.accepts_injected_diagnostics(&path, params.version) {
             return;
         }
-        // Files opened only for a request (references search) are not the user's problems.
-        if (self.server.external_diagnostics.load(std::sync::atomic::Ordering::Acquire)
-            && !mgr.docs.lock().values().any(|d| d.path == path))
-            || self.server.suppresses_diagnostics(&path)
-        {
+        let external_only = self.server.external_diagnostics.load(std::sync::atomic::Ordering::Acquire);
+        if self.server.suppresses_diagnostics(&path) {
             return;
         }
-        // A late answer for an older version of the text is shown, but isn't fresh (`check_files`).
-        let obsolete =
-            params.version.is_some_and(|v| mgr.docs.lock().values().any(|d| d.path == path && d.version > v));
+        // Files opened only for a request (references search) are not the user's problems,
+        // and a late answer for an older version of the text is shown, but isn't fresh (`check_files`).
+        let (is_open, obsolete) = {
+            let docs = mgr.docs.lock();
+            let is_open = docs.has_path(&path);
+            let obsolete =
+                is_open && params.version.is_some_and(|v| docs.docs_at_path(&path).any(|(_, d)| d.version > v));
+            (is_open, obsolete)
+        };
+        if external_only && !is_open {
+            return;
+        }
         let shown = if obsolete {
             self.server.set_obsolete_diagnostics(path.clone(), params.diagnostics)
         } else {

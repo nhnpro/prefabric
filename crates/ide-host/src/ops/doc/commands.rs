@@ -107,22 +107,30 @@ pub async fn doc_outline(host: &Host, window: &str, doc: DocId) -> IdeResult<Vec
     };
     let lsp = lsp.filter(|v| !v.is_empty());
     blocking(move || {
-        let snap = match project.documents.text_snapshot_if_small(doc) {
-            Ok(Some(snap)) => snap,
+        let syntax = match project.documents.syntax_key_if_small(doc) {
+            Ok(Some((version, language))) => {
+                if let Some(hit) = project.syntax.peek_outline(doc, &language, version) {
+                    hit
+                } else {
+                    match project.documents.text_snapshot_if_small(doc) {
+                        Ok(Some(snap)) => project.syntax.outline(doc, &snap.language, snap.version, &snap.text),
+                        Ok(None) => return Ok(lsp.unwrap_or_default()),
+                        Err(e) => return lsp.ok_or(e),
+                    }
+                }
+            }
             Ok(None) => return Ok(lsp.unwrap_or_default()),
             Err(e) => return lsp.ok_or(e),
         };
-        let syntax = || project.syntax.outline(doc, &snap.language, snap.version, &snap.text);
         Ok(match lsp {
             // Server symbols carry no visibility, nor a kind for type aliases; borrow them from
             // the syntax tree.
             Some(mut items) => {
-                let syntax = syntax();
                 ide_language::merge_visibility(&mut items, &syntax);
                 ide_language::merge_kinds(&mut items, &syntax);
                 items
             }
-            None => syntax(),
+            None => syntax,
         })
     })
     .await
@@ -139,11 +147,20 @@ pub async fn doc_flutter_outline(host: &Host, window: &str, doc: DocId) -> IdeRe
 pub async fn doc_folding(host: &Host, window: &str, doc: DocId) -> IdeResult<Vec<FoldRange>> {
     let project = host.project(window)?;
     blocking(move || {
+        let plugins = crate::plugins::editor_providers_for(crate::plugins::ProviderKind::Folding);
+        if plugins.is_none() {
+            let Some((version, language)) = project.documents.syntax_key_if_small(doc)? else {
+                return Ok(Vec::new());
+            };
+            if let Some(hit) = project.syntax.peek_folding(doc, &language, version) {
+                return Ok(hit);
+            }
+        }
         let Some(snap) = project.documents.text_snapshot_if_small(doc)? else {
             return Ok(Vec::new());
         };
         let mut folds = project.syntax.folding(doc, &snap.language, snap.version, &snap.text);
-        if let Some(plugins) = crate::plugins::editor_providers_for(crate::plugins::ProviderKind::Folding) {
+        if let Some(plugins) = plugins {
             let d = ide_plugin::ProviderDocument {
                 path: project.documents.identity(doc)?.0,
                 language: snap.language.0,
@@ -173,6 +190,12 @@ pub async fn doc_folding(host: &Host, window: &str, doc: DocId) -> IdeResult<Vec
 pub async fn doc_highlights(host: &Host, window: &str, doc: DocId) -> IdeResult<SyntaxHighlights> {
     let project = host.project(window)?;
     blocking(move || {
+        let Some((version, language)) = project.documents.syntax_key_if_small(doc)? else {
+            return Ok(SyntaxHighlights::default());
+        };
+        if let Some(hit) = project.syntax.peek_highlights(doc, &language, version) {
+            return Ok(hit);
+        }
         let Some(snap) = project.documents.text_snapshot_if_small(doc)? else {
             return Ok(SyntaxHighlights::default());
         };
