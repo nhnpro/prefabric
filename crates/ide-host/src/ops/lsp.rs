@@ -2792,6 +2792,29 @@ mod tests {
     }
 }
 
+/// Expands the Rust macro at `pos` recursively (`rust-analyzer/expandMacro`).
+#[command(trust = always)]
+pub async fn lsp_rust_expand_macro(
+    host: &Host,
+    window: &str,
+    doc: DocId,
+    pos: Pos,
+) -> IdeResult<Option<ide_lsp::ExpandedMacro>> {
+    host.project(window)?.lsp.rust_expand_macro(doc, pos).await
+}
+
+/// External documentation URL for the Rust symbol at `pos` (`rust-analyzer/externalDocs`).
+#[command(trust = always)]
+pub async fn lsp_rust_external_docs(host: &Host, window: &str, doc: DocId, pos: Pos) -> IdeResult<Option<String>> {
+    host.project(window)?.lsp.rust_external_docs(doc, pos).await
+}
+
+/// Reloads Cargo workspace metadata in every running `rust-analyzer` instance (`rust-analyzer/reloadWorkspace`).
+#[command(trust = trusted)]
+pub async fn lsp_rust_reload_workspace(host: &Host, window: &str) -> IdeResult<()> {
+    host.project(window)?.lsp.rust_reload_workspace().await
+}
+
 ide_command::domain!(
     lsp:
     apply_workspace_edit,
@@ -2834,6 +2857,9 @@ ide_command::domain!(
     lsp_resolve_command,
     lsp_resolve_completion,
     lsp_restart,
+    lsp_rust_expand_macro,
+    lsp_rust_external_docs,
+    lsp_rust_reload_workspace,
     lsp_semantic_tokens,
     lsp_servers,
     lsp_signature_help,

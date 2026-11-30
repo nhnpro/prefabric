@@ -305,9 +305,14 @@ export function RustPage() {
   const [checkOnSave, setCheckOnSave] = useSetting<boolean>("languages.rust.checkOnSave");
   const [checkCommand, setCheckCommand] = useSetting<string>("languages.rust.checkCommand");
   const [rustfmtArgs, setRustfmtArgs] = useSetting<string>("languages.rust.rustfmtArgs");
+  const [cargoFeatures, setCargoFeatures] = useSetting<string>("languages.rust.cargoFeatures");
+  const [cargoTarget, setCargoTarget] = useSetting<string>("languages.rust.cargoTarget");
+  const [procMacros, setProcMacros] = useSetting<boolean>("languages.rust.procMacros");
   const { list } = useDetected("rust");
   const selected = list.find((s) => s.path === toolchain);
   const argsId = useId();
+  const featuresId = useId();
+  const targetId = useId();
   return (
     <div className={styles.page}>
       <Section title="Toolchain">
@@ -328,6 +333,42 @@ export function RustPage() {
           placeholder={selected?.extra ? tildify(selected.extra) : "Detected from the toolchain"}
           title="Select Standard Library Sources"
           hint="Sources of std for navigation and completion (RUST_SRC_PATH)."
+        />
+      </Section>
+      <Section title="Cargo & Macros">
+        <Row
+          label="Cargo features"
+          htmlFor={featuresId}
+          hint='Empty uses default features; "all" enables every feature, or list comma-separated names.'
+        >
+          <Input
+            id={featuresId}
+            mono
+            className={styles.pathInput}
+            placeholder="default (or all, feat1, feat2)"
+            value={cargoFeatures}
+            onChange={(e) => setCargoFeatures(e.target.value)}
+          />
+        </Row>
+        <Row
+          label="Target triple"
+          htmlFor={targetId}
+          hint="Optional rust-analyzer cargo.target triple, e.g. wasm32-unknown-unknown."
+        >
+          <Input
+            id={targetId}
+            mono
+            className={styles.pathInput}
+            placeholder="Host target"
+            value={cargoTarget}
+            onChange={(e) => setCargoTarget(e.target.value)}
+          />
+        </Row>
+        <Toggle
+          label="Enable procedural macro expansion"
+          checked={procMacros}
+          onChange={setProcMacros}
+          hint="Expand attribute and derive macros in rust-analyzer (procMacro.enable)."
         />
       </Section>
       <Section title="External Linters">

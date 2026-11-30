@@ -46,13 +46,66 @@ fn tool_of(kind: SdkKind) -> Option<Tool> {
         SdkKind::Maven => Some(Tool::Maven),
         SdkKind::Ruby => Some(Tool::Ruby),
         SdkKind::Zig => Some(Tool::Zig),
-        SdkKind::Php | SdkKind::PackageManager | SdkKind::Rust | SdkKind::TypeScript => None,
+        SdkKind::Rust => Some(Tool::Rust),
+        SdkKind::Php | SdkKind::PackageManager | SdkKind::TypeScript => None,
     }
 }
 
-/// Moves the install the project pins for mise / asdf after the project's own SDKs
-/// (virtualenvs), ahead of the rest.
+/// Reads the Rust toolchain channel pinned in `rust-toolchain.toml` or `rust-toolchain`,
+/// walking up from `root`.
+pub fn rust_toolchain_channel(root: &Path) -> Option<String> {
+    for dir in root.ancestors() {
+        let toml_path = dir.join("rust-toolchain.toml");
+        if let Ok(text) = std::fs::read_to_string(&toml_path)
+            && let Ok(doc) = toml::from_str::<toml::Table>(&text)
+            && let Some(channel) = doc
+                .get("toolchain")
+                .and_then(toml::Value::as_table)
+                .and_then(|t| t.get("channel"))
+                .and_then(toml::Value::as_str)
+        {
+            let channel = channel.trim();
+            if !channel.is_empty() {
+                return Some(channel.to_owned());
+            }
+        }
+        let legacy_path = dir.join("rust-toolchain");
+        if let Ok(text) = std::fs::read_to_string(&legacy_path) {
+            if let Ok(doc) = toml::from_str::<toml::Table>(&text)
+                && let Some(channel) = doc
+                    .get("toolchain")
+                    .and_then(toml::Value::as_table)
+                    .and_then(|t| t.get("channel"))
+                    .and_then(toml::Value::as_str)
+            {
+                let channel = channel.trim();
+                if !channel.is_empty() {
+                    return Some(channel.to_owned());
+                }
+            }
+            if let Some(line) = text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#')) {
+                return Some(line.to_owned());
+            }
+        }
+    }
+    None
+}
+
+/// Moves the install the project pins for mise / asdf (or `rust-toolchain.toml` for Rust)
+/// after the project's own SDKs (virtualenvs), ahead of the rest.
 fn pinned_first(sdks: &mut Vec<Sdk>, kind: SdkKind, root: &Path) {
+    if kind == SdkKind::Rust
+        && let Some(channel) = rust_toolchain_channel(root)
+        && let Some(i) = sdks.iter().position(|s| {
+            s.name == channel
+                || s.name.strip_prefix(&channel).is_some_and(|rest| rest.starts_with('-'))
+                || s.version.as_deref() == Some(channel.as_str())
+        })
+    {
+        let sdk = sdks.remove(i);
+        sdks.insert(0, sdk);
+        return;
+    }
     let Some((dir, _)) = tool_of(kind).and_then(|t| pinned::pinned_install(root, t)) else { return };
     let Some(i) = sdks.iter().position(|s| s.path.starts_with(&dir)) else { return };
     let at = sdks.iter().take_while(|s| s.source == "venv").count().min(i);

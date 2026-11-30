@@ -93,12 +93,29 @@ fn cargo_single_package() {
     let dir =
         project(&[("Cargo.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"), ("src/main.rs", "fn main() {}")]);
     let c = detect(dir.path());
-    assert_eq!(ids(&c), ["cargo:run:app", "cargo:test", "cargo:build"]);
+    assert_eq!(ids(&c), ["cargo:run:app", "cargo:test", "cargo:build", "cargo:clippy"]);
     let run = find(&c, "cargo:run:app");
     assert_eq!(cmdline(run), "cargo run");
     assert_eq!(run.debug_adapter.as_deref(), Some("codelldb"));
     assert!(find(&c, "cargo:test").is_test);
     assert_eq!(cmdline(find(&c, "cargo:test")), "cargo test");
+    assert_eq!(cmdline(find(&c, "cargo:clippy")), "cargo clippy");
+}
+
+#[test]
+fn cargo_examples_and_benches() {
+    let dir = project(&[
+        ("Cargo.toml", "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n"),
+        ("src/lib.rs", ""),
+        ("examples/basic.rs", "fn main() {}"),
+        ("examples/multi/main.rs", "fn main() {}"),
+        ("benches/perf.rs", "fn main() {}"),
+    ]);
+    let c = detect(dir.path());
+    assert_eq!(cmdline(find(&c, "cargo:example:basic")), "cargo run --example basic");
+    assert_eq!(find(&c, "cargo:example:basic").debug_adapter.as_deref(), Some("codelldb"));
+    assert_eq!(cmdline(find(&c, "cargo:example:multi")), "cargo run --example multi");
+    assert_eq!(cmdline(find(&c, "cargo:bench")), "cargo bench");
 }
 
 #[test]
@@ -139,13 +156,16 @@ fn cargo_workspace() {
             "cargo:test:openidea-cli",
             "cargo:test",
             "cargo:build",
+            "cargo:clippy",
             "cargo:run:skip:crates/skip",
             "cargo:test:crates/skip",
-            "cargo:build:crates/skip"
+            "cargo:build:crates/skip",
+            "cargo:clippy:crates/skip"
         ]
     );
     assert_eq!(cmdline(&c[0]), "cargo run -p openidea-cli --bin openidea-cli");
     assert_eq!(cmdline(find(&c, "cargo:test")), "cargo test --workspace");
+    assert_eq!(cmdline(find(&c, "cargo:clippy")), "cargo clippy --workspace");
     let test = find(&c, "cargo:test:core");
     assert_eq!(test.extras.module.as_deref(), Some("crates/core"));
     assert_eq!(cmdline(test), "cargo test -p core");
@@ -711,7 +731,7 @@ fn ordering_is_stable_across_ecosystems() {
         ("go.mod", "module a\n"),
     ]);
     let first = ids(&detect(dir.path())).into_iter().map(str::to_owned).collect::<Vec<_>>();
-    assert_eq!(first, ["npm:dev", "cargo:run:a", "cargo:test", "cargo:build", "go:test", "make:all"]);
+    assert_eq!(first, ["npm:dev", "cargo:run:a", "cargo:test", "cargo:build", "cargo:clippy", "go:test", "make:all"]);
     for _ in 0..3 {
         assert_eq!(detect(dir.path()).iter().map(|c| c.id.clone()).collect::<Vec<_>>(), first);
     }
