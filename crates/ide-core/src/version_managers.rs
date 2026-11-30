@@ -20,6 +20,7 @@ pub enum Tool {
     Gradle,
     Ruby,
     Zig,
+    Rust,
 }
 
 impl Tool {
@@ -34,6 +35,7 @@ impl Tool {
             Tool::Gradle => &["gradle"],
             Tool::Ruby => &["ruby"],
             Tool::Zig => &["zig"],
+            Tool::Rust => &["rust"],
         }
     }
 }

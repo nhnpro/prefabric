@@ -251,11 +251,19 @@ pub async fn dependency_versions(
                 return Ok(vec![DependencyVersions { dependency, versions, update: None }]);
             }
             if snap.path.file_name().is_some_and(|name| name == "package.json") {
-                let Some(dependency) = offset.and_then(|offset| npm::dependency_at(&snap.text, offset)) else {
-                    return Ok(Vec::new());
-                };
-                let versions = cache.versions(&NpmRegistry, &dependency.package, &cancel)?;
-                return Ok(vec![DependencyVersions { dependency, versions, update: None }]);
+                let mut out = Vec::new();
+                for dependency in npm::dependencies(&snap.text) {
+                    if offset.is_some_and(|pos| pos < dependency.from || pos > dependency.to) {
+                        continue;
+                    }
+                    if cancel.is_cancelled() {
+                        return Err(IdeError::cancelled());
+                    }
+                    let versions = cache.versions(&NpmRegistry, &dependency.package, &cancel)?;
+                    let update = npm::update(&dependency.requirement, &versions);
+                    out.push(DependencyVersions { dependency, versions, update });
+                }
+                return Ok(out);
             }
             if let Some(is_toml) = snap.path.file_name().and_then(|n| n.to_str()).and_then(|name| {
                 if name == "pyproject.toml" {

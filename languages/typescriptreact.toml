@@ -36,6 +36,22 @@ enabled = "never"
 [language-servers.initialization-options.javascript.updateImportsOnFileMove]
 enabled = "never"
 
+[language-servers.initialization-options.typescript.inlayHints]
+parameterNames = { enabled = "literals" }
+parameterTypes = { enabled = true }
+variableTypes = { enabled = true }
+propertyDeclarationTypes = { enabled = true }
+functionLikeReturnTypes = { enabled = true }
+enumMemberValues = { enabled = true }
+
+[language-servers.initialization-options.javascript.inlayHints]
+parameterNames = { enabled = "literals" }
+parameterTypes = { enabled = true }
+variableTypes = { enabled = true }
+propertyDeclarationTypes = { enabled = true }
+functionLikeReturnTypes = { enabled = true }
+enumMemberValues = { enabled = true }
+
 [[language-servers]]
 name = "typescript-language-server"
 tsserver-project = true
@@ -49,6 +65,34 @@ install-hint = "npm i -g typescript@6 typescript-language-server"
 # Rename renames the symbol everywhere: no `import { a as b }` alias in the file renamed from.
 [language-servers.initialization-options.preferences]
 providePrefixAndSuffixTextForRename = false
+includeInlayParameterNameHints = "literals"
+includeInlayParameterNameHintsWhenArgumentMatchesName = false
+includeInlayFunctionParameterTypeHints = true
+includeInlayVariableTypeHints = true
+includeInlayPropertyDeclarationTypeHints = true
+includeInlayFunctionLikeReturnTypeHints = true
+includeInlayEnumMemberValueHints = true
+
+[[language-servers]]
+name = "deno"
+command = "deno"
+args = ["lsp"]
+root-markers = ["deno.json", "deno.jsonc"]
+require-root-marker = true
+install-hint = "https://deno.com"
+
+[language-servers.initialization-options]
+enable = true
+lint = true
+unstable = true
+
+[[language-servers]]
+name = "biome"
+command = "biome"
+args = ["lsp-proxy"]
+root-markers = ["biome.json", "biome.jsonc"]
+require-root-marker = true
+install-hint = "npm i -D @biomejs/biome"
 
 [[language-servers]]
 name = "oxlint"

@@ -944,6 +944,15 @@ export const commands = {
 	lspRestart: (server: ServerId) => typedError<null, IdeError>(__TAURI_INVOKE("lsp_restart", { server })),
 	/**  Restarts the language servers named `name` in every open project (after a tool update). */
 	lspRestartNamed: (name: string) => typedError<null, IdeError>(__TAURI_INVOKE("lsp_restart_named", { name })),
+	/**  Expands the Rust macro at `pos` recursively (`rust-analyzer/expandMacro`). */
+	lspRustExpandMacro: (doc: DocId, pos: Pos) => typedError<{
+	name: string,
+	expansion: string,
+} | null, IdeError>(__TAURI_INVOKE("lsp_rust_expand_macro", { doc, pos })),
+	/**  External documentation URL for the Rust symbol at `pos` (`rust-analyzer/externalDocs`). */
+	lspRustExternalDocs: (doc: DocId, pos: Pos) => typedError<string | null, IdeError>(__TAURI_INVOKE("lsp_rust_external_docs", { doc, pos })),
+	/**  Reloads Cargo workspace metadata in every running `rust-analyzer` instance (`rust-analyzer/reloadWorkspace`). */
+	lspRustReloadWorkspace: () => typedError<null, IdeError>(__TAURI_INVOKE("lsp_rust_reload_workspace")),
 	lspSemanticTokens: (doc: DocId) => typedError<{
 	/**  Flattened `[line, col, len, typeIdx, modifierBits]` quintuples (absolute). */
 	data: number[],
@@ -6132,6 +6141,12 @@ export type ExceptionFilter = {
 };
 
 export type ExecutionEvent = { type: "started"; index: number } | { type: "completed"; index: number; outcome: DbStatementOutcome } | { type: "done"; error: IdeError | null };
+
+/**  Result of `rust-analyzer/expandMacro`. */
+export type ExpandedMacro = {
+	name: string,
+	expansion: string,
+};
 
 /**  Result of `expression_at` (Extract Variable / Introduce … fallback). */
 export type ExpressionAt = {
@@ -11339,6 +11354,15 @@ export type RustSettings = {
 	checkCommand?: string,
 	/**  Extra arguments for rustfmt (rust-analyzer `rustfmt.extraArgs`), space-separated. */
 	rustfmtArgs?: string,
+	/**
+	 *  Cargo features passed to rust-analyzer (`cargo.features`): empty = default, `"all"` = all features,
+	 *  or comma/space-separated feature names.
+	 */
+	cargoFeatures?: string,
+	/**  Optional target triple for rust-analyzer (`cargo.target`), e.g. `wasm32-unknown-unknown`. */
+	cargoTarget?: string,
+	/**  Enable procedural macro expansion in rust-analyzer (`procMacro.enable`). */
+	procMacros?: boolean,
 };
 
 export type SbtBuild = {

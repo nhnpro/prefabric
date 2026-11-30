@@ -101,14 +101,52 @@ pub fn ruby_interpreter(root: &Path, s: &Settings) -> Option<PathBuf> {
     setting_path(root, &s.languages.ruby.interpreter).or_else(|| crate::ruby::project_ruby(root))
 }
 
+/// Reads the Node.js version pinned in `.nvmrc`, `.node-version`, or `package.json#volta.node`.
+pub fn pinned_node_version(root: &Path) -> Option<String> {
+    for dir in root.ancestors() {
+        for name in [".nvmrc", ".node-version"] {
+            if let Ok(text) = std::fs::read_to_string(dir.join(name))
+                && let Some(line) = text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#'))
+            {
+                let v = line.trim_start_matches(['v', 'V']);
+                if v.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+                    return Some(v.to_owned());
+                }
+            }
+        }
+        if let Ok(text) = std::fs::read_to_string(dir.join("package.json"))
+            && let Ok(doc) = serde_json::from_str::<Value>(&text)
+            && let Some(v) = doc.pointer("/volta/node").and_then(Value::as_str)
+        {
+            let v = v.trim().trim_start_matches(['v', 'V']);
+            if !v.is_empty() {
+                return Some(v.to_owned());
+            }
+        }
+    }
+    None
+}
+
+fn node_bin_for_version(version: &str) -> Option<PathBuf> {
+    let sdks = crate::discover::detect(crate::SdkKind::Node, None);
+    let matches = |v: &str| {
+        let v = v.trim_start_matches(['v', 'V']);
+        v == version || v.strip_prefix(version).is_some_and(|rest| rest.starts_with('.'))
+    };
+    sdks.into_iter()
+        .find(|s| s.version.as_deref().is_some_and(matches))
+        .and_then(|s| s.path.0.parent().map(Path::to_path_buf))
+}
+
 /// The configured `node` executable's directory, else the `bin` of the Node.js the
-/// project pins for mise / asdf.
+/// project pins for mise / asdf or `.nvmrc` / `.node-version` / `package.json#volta.node`.
 pub(crate) fn node_dir(root: &Path, s: &Settings) -> Option<PathBuf> {
     match setting_path(root, &s.languages.node.interpreter) {
         Some(p) => p.parent().map(Path::to_path_buf),
         None => pinned::pinned_install(root, Tool::Node)
             .map(|(dir, _)| dir.join("bin"))
-            .filter(|bin| bin.join(exe("node")).is_file()),
+            .filter(|bin| bin.join(exe("node")).is_file())
+            .or_else(|| pinned_node_version(root).and_then(|v| node_bin_for_version(&v))),
     }
 }
 
@@ -120,7 +158,7 @@ pub(crate) fn php_dir(root: &Path, s: &Settings) -> Option<PathBuf> {
 }
 
 /// The configured Rust toolchain's `bin` directory and rustup toolchain name.
-pub(crate) fn rust_bin(root: &Path, s: &Settings) -> Option<(PathBuf, Option<String>)> {
+pub fn rust_bin(root: &Path, s: &Settings) -> Option<(PathBuf, Option<String>)> {
     let dir = setting_path(root, &s.languages.rust.toolchain)?;
     let bin = if dir.join("bin").join(exe("rustc")).is_file() || dir.join("bin").join(exe("cargo")).is_file() {
         dir.join("bin")
@@ -1220,6 +1258,27 @@ pub fn configure_server(cfg: &mut LanguageServerConfig, root: &Path, server_root
         }
         if !extra_args.is_empty() {
             layer.insert("rustfmt".into(), json!({ "extraArgs": extra_args }));
+        }
+        let mut cargo_layer = serde_json::Map::new();
+        if let Some(features) = non_empty(&r.cargo_features) {
+            if features.eq_ignore_ascii_case("all") {
+                cargo_layer.insert("features".into(), json!("all"));
+            } else {
+                let list: Vec<&str> =
+                    features.split(|c: char| c == ',' || c.is_whitespace()).filter(|s| !s.is_empty()).collect();
+                if !list.is_empty() {
+                    cargo_layer.insert("features".into(), json!(list));
+                }
+            }
+        }
+        if let Some(target) = non_empty(&r.cargo_target) {
+            cargo_layer.insert("target".into(), json!(target));
+        }
+        if !cargo_layer.is_empty() {
+            layer.insert("cargo".into(), Value::Object(cargo_layer));
+        }
+        if !r.proc_macros {
+            layer.insert("procMacro".into(), json!({ "enable": false }));
         }
         if !layer.is_empty() {
             merge_init_options(cfg, Value::Object(layer));

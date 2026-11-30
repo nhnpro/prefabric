@@ -1,6 +1,8 @@
 /** Presentation helpers for debugger values. */
 import { pythonShownValue } from "./pythonValues";
 import { unityShownValue } from "./unityValues";
+import { languageShownValue } from "./langValues";
+import { tsShownValue } from "./tsValues";
 
 export type ValueKind = "number" | "string" | "keyword" | "object" | "plain";
 
@@ -97,6 +99,10 @@ export function shownValue(value: string, typeName: string | null | undefined): 
   if (unity) return unity;
   const py = pythonShownValue(value, typeName);
   if (py) return py;
+  const lang = languageShownValue(value, typeName);
+  if (lang) return lang;
+  const ts = tsShownValue(value, typeName);
+  if (ts) return ts;
   const plain = { label: typeName ? `{${typeName}}` : null, text: value };
   if (!typeName) return plain;
   if (typeName === "String" && /^".*"$/s.test(value)) return { label: null, text: value };

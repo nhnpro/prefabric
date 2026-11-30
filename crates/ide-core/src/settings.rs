@@ -1475,6 +1475,13 @@ pub struct RustSettings {
     pub check_command: String,
     /// Extra arguments for rustfmt (rust-analyzer `rustfmt.extraArgs`), space-separated.
     pub rustfmt_args: String,
+    /// Cargo features passed to rust-analyzer (`cargo.features`): empty = default, `"all"` = all features,
+    /// or comma/space-separated feature names.
+    pub cargo_features: String,
+    /// Optional target triple for rust-analyzer (`cargo.target`), e.g. `wasm32-unknown-unknown`.
+    pub cargo_target: String,
+    /// Enable procedural macro expansion in rust-analyzer (`procMacro.enable`).
+    pub proc_macros: bool,
 }
 
 impl Default for RustSettings {
@@ -1485,6 +1492,9 @@ impl Default for RustSettings {
             check_on_save: true,
             check_command: "check".into(),
             rustfmt_args: String::new(),
+            cargo_features: String::new(),
+            cargo_target: String::new(),
+            proc_macros: true,
         }
     }
 }

@@ -186,6 +186,17 @@ pub static TOOLS: &[ToolSpec] = &[
         homepage: "https://oxc.rs/docs/guide/usage/linter",
     },
     ToolSpec {
+        name: "biome",
+        display: "Biome",
+        kind: LanguageServer,
+        commands: &["biome"],
+        method: Method::Npm { packages: &["@biomejs/biome"] },
+        fallback: None,
+        version: ver("biome"),
+        needs: NODE,
+        homepage: "https://biomejs.dev",
+    },
+    ToolSpec {
         name: "eslint",
         display: "ESLint Language Server",
         kind: LanguageServer,

@@ -111,6 +111,8 @@ export const BUILTIN_FILE_TEMPLATES: readonly FileTemplate[] = [
     kinds: [
       { id: "module", label: "Module", body: "$END$\n" },
       { id: "struct", label: "Struct", body: "pub struct $NAME$ {\n    $END$\n}\n" },
+      { id: "trait", label: "Trait", body: "pub trait $NAME$ {\n    $END$\n}\n" },
+      { id: "enum", label: "Enum", body: "pub enum $NAME$ {\n    $END$\n}\n" },
       {
         id: "test",
         label: "Test module",

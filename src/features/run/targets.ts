@@ -92,7 +92,7 @@ function rustTargets(lines: string[], relPath: string): RunTarget[] {
     const raw = lines[i]!;
     const line = codeOnly(raw);
     const trimmed = line.trim();
-    if (/^#\[(?:[\w:]+::)?test\b|^#\[(?:tokio|async_std|actix_rt|rstest|test_case)(?:::\w+)?\b/.test(trimmed))
+    if (/^#\[(?:[\w:]+::)?(?:test|bench)\b|^#\[(?:tokio|async_std|actix_rt|rstest|test_case)(?:::\w+)?\b/.test(trimmed))
       pendingTest = true;
     if (/^#\[cfg\(test\)\]/.test(trimmed)) pendingCfgTest = true;
     const fn = /^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+(\w+)/.exec(trimmed);
@@ -103,7 +103,7 @@ function rustTargets(lines: string[], relPath: string): RunTarget[] {
       else if (
         fn[1] === "main" &&
         depth === 0 &&
-        /(?:^|\/)(?:src\/main|src\/bin\/[^/]+|examples\/[^/]+)\.rs$/.test(relPath)
+        /(?:^|\/)(?:src\/main|src\/bin\/[^/]+(?:\/main)?|examples\/[^/]+(?:\/main)?)\.rs$/.test(relPath)
       )
         out.push({ line: i, kind: "main", name: "main", path: [] });
       pendingTest = false;

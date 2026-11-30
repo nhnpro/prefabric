@@ -364,6 +364,59 @@ fn cargo_bins(dir: &Path, manifest: &toml::Table) -> Vec<String> {
     bins
 }
 
+fn cargo_examples(dir: &Path, manifest: &toml::Table) -> Vec<String> {
+    let package = manifest.get("package").and_then(toml::Value::as_table);
+    let autoexamples = package.and_then(|p| p.get("autoexamples")).and_then(toml::Value::as_bool).unwrap_or(true);
+    let mut examples = Vec::new();
+    if let Some(list) = manifest.get("example").and_then(toml::Value::as_array) {
+        for ex in list.iter().filter_map(toml::Value::as_table) {
+            if let Some(name) = ex.get("name").and_then(toml::Value::as_str) {
+                examples.push(name.to_owned());
+            }
+        }
+    }
+    if autoexamples && let Ok(entries) = fs::read_dir(dir.join("examples")) {
+        let mut extra: Vec<String> = entries
+            .filter_map(Result::ok)
+            .filter_map(|e| {
+                let path = e.path();
+                let name = e.file_name().to_string_lossy().into_owned();
+                if path.is_file() {
+                    name.strip_suffix(".rs").map(str::to_owned)
+                } else if path.join("main.rs").is_file() {
+                    Some(name)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        extra.sort();
+        examples.extend(extra);
+    }
+    let mut seen = HashSet::new();
+    examples.retain(|e| seen.insert(e.clone()));
+    examples
+}
+
+fn has_cargo_benches(dir: &Path, manifest: &toml::Table) -> bool {
+    if manifest.get("bench").and_then(toml::Value::as_array).is_some_and(|a| !a.is_empty()) {
+        return true;
+    }
+    let autobenches = manifest
+        .get("package")
+        .and_then(toml::Value::as_table)
+        .and_then(|p| p.get("autobenches"))
+        .and_then(toml::Value::as_bool)
+        .unwrap_or(true);
+    autobenches
+        && fs::read_dir(dir.join("benches")).ok().is_some_and(|entries| {
+            entries.filter_map(Result::ok).any(|e| {
+                let p = e.path();
+                (p.is_file() && p.extension().is_some_and(|ext| ext == "rs")) || p.join("main.rs").is_file()
+            })
+        })
+}
+
 fn detect_cargo(root: &Path, out: &mut Vec<RunConfig>) {
     let Some(manifest) = read_toml(&root.join("Cargo.toml")) else { return };
     let workspace = manifest.get("workspace").and_then(toml::Value::as_table);
@@ -388,7 +441,9 @@ fn detect_cargo(root: &Path, out: &mut Vec<RunConfig>) {
     }
 
     let mut used = HashSet::new();
+    let mut any_benches = false;
     for (pkg, dir, m) in &packages {
+        any_benches |= has_cargo_benches(dir, m);
         let bins = cargo_bins(dir, m);
         for bin in &bins {
             let mut args = vec!["run"];
@@ -404,6 +459,23 @@ fn detect_cargo(root: &Path, out: &mut Vec<RunConfig>) {
                 format!("cargo:run:{pkg}:{bin}")
             };
             let mut run = config(id, format!("cargo run {bin}"), "cargo", "cargo", &args).debug("codelldb");
+            if dir != root {
+                run.extras.module = Some(ide_core::ipc_path::to_ipc(&relative(root, dir)));
+            }
+            out.push(run);
+        }
+        for ex in cargo_examples(dir, m) {
+            let mut args = vec!["run"];
+            if is_workspace {
+                args.extend(["-p", pkg.as_str()]);
+            }
+            args.extend(["--example", ex.as_str()]);
+            let id = if used.insert(format!("cargo:example:{ex}")) {
+                format!("cargo:example:{ex}")
+            } else {
+                format!("cargo:example:{pkg}:{ex}")
+            };
+            let mut run = config(id, format!("cargo run --example {ex}"), "cargo", "cargo", &args).debug("codelldb");
             if dir != root {
                 run.extras.module = Some(ide_core::ipc_path::to_ipc(&relative(root, dir)));
             }
@@ -431,8 +503,14 @@ fn detect_cargo(root: &Path, out: &mut Vec<RunConfig>) {
     let ws_flag: &[&str] = if is_workspace { &["--workspace"] } else { &[] };
     let test_args: Vec<&str> = ["test"].iter().chain(ws_flag).copied().collect();
     let build_args: Vec<&str> = ["build"].iter().chain(ws_flag).copied().collect();
+    let clippy_args: Vec<&str> = ["clippy"].iter().chain(ws_flag).copied().collect();
     out.push(config("cargo:test", "cargo test", "cargo", "cargo", &test_args).test().debug("codelldb"));
     out.push(config("cargo:build", "cargo build", "cargo", "cargo", &build_args));
+    out.push(config("cargo:clippy", "cargo clippy", "cargo", "cargo", &clippy_args));
+    if any_benches {
+        let bench_args: Vec<&str> = ["bench"].iter().chain(ws_flag).copied().collect();
+        out.push(config("cargo:bench", "cargo bench", "cargo", "cargo", &bench_args));
+    }
 }
 
 // ---------------------------------------------------------------- gradle / maven

@@ -119,6 +119,42 @@ fn php_cs_fixer_edits(
         .collect())
 }
 
+/// CLI fallback for Rust formatting when `rust-analyzer` is unavailable (standalone `.rs` files
+/// or while the server is still starting).
+fn rustfmt_edits(project_root: &Path, settings: &Settings, path: &Path, unsaved: &str) -> IdeResult<Vec<TextEdit>> {
+    let exe = if cfg!(windows) { "rustfmt.exe" } else { "rustfmt" };
+    let mut cmd = if let Some((bin, toolchain)) = ide_sdk::apply::rust_bin(project_root, settings) {
+        let candidate = bin.join(exe);
+        let mut c = std::process::Command::new(if candidate.is_file() { candidate } else { exe.into() });
+        if let Some(tc) = toolchain {
+            c.env("RUSTUP_TOOLCHAIN", tc);
+        }
+        c
+    } else {
+        std::process::Command::new(exe)
+    };
+    if let Some(dir) = path.parent().filter(|d| d.is_dir()) {
+        cmd.current_dir(dir);
+    }
+    cmd.args(["--emit", "stdout"]);
+    let extra = settings.languages.rust.rustfmt_args.split_whitespace().collect::<Vec<_>>();
+    if !extra.iter().any(|a| *a == "--edition" || a.starts_with("--edition=")) {
+        cmd.args(["--edition", "2021"]);
+    }
+    cmd.args(extra);
+    let formatted = formatter::run("rustfmt", cmd, unsaved, &Default::default())?;
+    let text = ide_text::Document::new(unsaved);
+    Ok(text
+        .diff(&formatted)
+        .changes
+        .into_iter()
+        .map(|c| TextEdit {
+            range: Range::new(text.offset_to_pos(c.from), text.offset_to_pos(c.to)),
+            new_text: c.insert,
+        })
+        .collect())
+}
+
 /// Some language servers (Vue's, for one) answer Reformat Code with one edit replacing the
 /// whole file; applied as is, it moves the caret and the view to the top of the file. The same
 /// result as one edit per changed region keeps them where they were.
@@ -315,7 +351,24 @@ async fn provider_edits(
         if options.on_save && !settings.editor.format_on_save {
             return Ok(None);
         }
-        let edits = project.lsp.format(doc, range, options).await?;
+        let lsp_result = project.lsp.format(doc, range, options).await;
+        let edits = match lsp_result {
+            Ok(edits) => edits,
+            Err(lsp_err) if snap.language.as_str() == "rust" && !snap.read_only => {
+                let project_root = project.root.clone();
+                let path = snap.path.0.clone();
+                let text = snap.text.clone();
+                let rust_settings = settings.clone();
+                match tokio::task::spawn_blocking(move || rustfmt_edits(&project_root, &rust_settings, &path, &text))
+                    .await
+                    .map_err(|e| IdeError::internal(e.to_string()))?
+                {
+                    Ok(edits) => return Ok(Some(edits)),
+                    Err(_) => return Err(lsp_err),
+                }
+            }
+            Err(err) => return Err(err),
+        };
         let text = snap.text;
         return tokio::task::spawn_blocking(move || Some(minimal_edits(&text, edits)))
             .await

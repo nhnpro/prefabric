@@ -50,14 +50,24 @@ pub fn artifact_executable(line: &str, filter: &CargoFilter) -> Option<PathBuf> 
 pub async fn build(
     cwd: &Path,
     args: &[String],
+    env: &std::collections::BTreeMap<String, String>,
     filter: &CargoFilter,
     on_output: impl Fn(String) + Send + Sync + 'static,
 ) -> IdeResult<PathBuf> {
-    let cargo = find_binary("cargo", cwd).ok_or_else(|| IdeError::unavailable("`cargo` not found on PATH"))?;
+    let cargo = env
+        .get("PATH")
+        .or_else(|| env.get("Path"))
+        .and_then(|path_env| {
+            let exe = if cfg!(windows) { "cargo.exe" } else { "cargo" };
+            std::env::split_paths(path_env).map(|d| d.join(exe)).find(|p| p.is_file())
+        })
+        .or_else(|| find_binary("cargo", cwd))
+        .ok_or_else(|| IdeError::unavailable("`cargo` not found on PATH"))?;
     let mut cmd = tokio::process::Command::new(cargo);
     cmd.current_dir(cwd);
     ide_core::process::prepare(cmd.as_std_mut());
-    cmd.args(args)
+    cmd.envs(env)
+        .args(args)
         .arg("--message-format=json-render-diagnostics")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
