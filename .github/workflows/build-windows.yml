@@ -1,0 +1,73 @@
+name: Build Windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      arch:
+        description: Target Windows architecture
+        required: true
+        default: x86_64-pc-windows-msvc
+        type: choice
+        options:
+          - x86_64-pc-windows-msvc
+          - aarch64-pc-windows-msvc
+
+jobs:
+  build-windows:
+    runs-on: ${{ inputs.arch == 'aarch64-pc-windows-msvc' && 'windows-11-arm' || 'windows-latest' }}
+    timeout-minutes: 60
+    env:
+      TARGET: ${{ inputs.arch || 'x86_64-pc-windows-msvc' }}
+      BUNDLES: ${{ inputs.arch == 'aarch64-pc-windows-msvc' && 'nsis' || 'nsis,msi' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ env.TARGET }}
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-${{ env.TARGET }}
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Prefabric Windows bundles
+        shell: pwsh
+        run: |
+          $configPath = Join-Path $env:RUNNER_TEMP "tauri-ci.json"
+          Set-Content -Path $configPath -Value '{"bundle":{"createUpdaterArtifacts":false}}' -Encoding utf8NoBOM -NoNewline
+          pnpm tauri build --ci --target "$env:TARGET" --bundles "$env:BUNDLES" --config "$configPath"
+
+      - name: Archive portable executable
+        shell: pwsh
+        run: |
+          $bundleDir = "target/$env:TARGET/release/bundle"
+          New-Item -ItemType Directory -Force -Path $bundleDir | Out-Null
+          Compress-Archive -Path "target/$env:TARGET/release/prefabric.exe" -DestinationPath "$bundleDir/Prefabric-$env:TARGET-portable.zip" -Force
+
+      - name: Upload Windows build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: prefabric-windows-${{ env.TARGET }}
+          path: |
+            target/${{ env.TARGET }}/release/bundle/nsis/*.exe
+            target/${{ env.TARGET }}/release/bundle/msi/*.msi
+            target/${{ env.TARGET }}/release/bundle/Prefabric-${{ env.TARGET }}-portable.zip
+          if-no-files-found: error
+          retention-days: 14
