@@ -6,7 +6,7 @@
   "description": "Prefabric as Unity's external code editor: opens scripts and console errors in Prefabric and generates the C# projects and solution it loads.",
   "author": {
     "name": "Prefabric",
-    "url": "https://github.com/nhnpro/openrider"
+    "url": "https://github.com/nhnpro/prefabric"
   },
   "license": "Apache-2.0",
   "keywords": [

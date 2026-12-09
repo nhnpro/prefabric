@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in OpenIDEA doesn't work as expected
+description: Something in Prefabric doesn't work as expected
 labels: [bug]
 body:
   - type: markdown
@@ -13,20 +13,20 @@ body:
     attributes:
       label: Before you start
       options:
-        - label: I searched [existing issues](https://github.com/l0ng-ai/openidea/issues?q=is%3Aissue) and this hasn't been reported yet.
+        - label: I searched [existing issues](https://github.com/nhnpro/prefabric/issues?q=is%3Aissue) and this hasn't been reported yet.
           required: true
-        - label: I'm on the [latest release](https://github.com/l0ng-ai/openidea/releases/latest), or I noted below that I can't update.
+        - label: I'm on the [latest release](https://github.com/nhnpro/prefabric/releases/latest), or I noted below that I can't update.
           required: true
   - type: textarea
     id: environment
     attributes:
       label: Environment
       description: |
-        Open **About OpenIDEA** (macOS: OpenIDEA menu; Windows/Linux: Help menu), click **Copy Info**, and paste it here. Also mention the project type if it matters (e.g. Gradle multi-module, Spring Boot, Go workspace) and whether you use remote development.
+        Open **About Prefabric** (macOS: Prefabric menu; Windows/Linux: Help menu), click **Copy Info**, and paste it here. Also mention the project type if it matters (e.g. Unity C#, Rust Cargo, TypeScript, Python) and whether you use remote development.
       render: text
       placeholder: |
-        About OpenIDEA
-        Version: 0.1.33
+        About Prefabric
+        Version: 0.1.49
         Build: ...
         Platform: macOS aarch64
     validations:

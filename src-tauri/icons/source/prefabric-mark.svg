@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="20 17 60 68" role="img" aria-label="Prefabric">
+  <title>Prefabric</title>
+  <defs>
+    <linearGradient id="topFace" x1="24" y1="20" x2="76" y2="50" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A5DCFF"/>
+      <stop offset="100%" stop-color="#4B9BF6"/>
+    </linearGradient>
+    <linearGradient id="leftFace" x1="24" y1="35" x2="50" y2="80" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#2150C2"/>
+    </linearGradient>
+    <linearGradient id="rightFace" x1="50" y1="35" x2="76" y2="66" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2755C6"/>
+      <stop offset="100%" stop-color="#19388C"/>
+    </linearGradient>
+  </defs>
+  <polygon points="50,20 76,35 50,50 24,35" fill="url(#topFace)"/>
+  <polygon points="24,35 50,50 50,80 24,65" fill="url(#leftFace)"/>
+  <polygon points="50,50 76,35 76,51 50,66" fill="url(#rightFace)"/>
+  <polygon points="65.5,56.9 76,63 65.5,69.1 55,63" fill="#BAE6FD"/>
+  <polygon points="55,63 65.5,69.1 65.5,81.2 55,75.1" fill="#38BDF8"/>
+  <polygon points="65.5,69.1 76,63 76,75.1 65.5,81.2" fill="#2563EB"/>
+</svg>
