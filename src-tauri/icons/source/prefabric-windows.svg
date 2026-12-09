@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 100 100" role="img" aria-label="Prefabric">
+  <defs>
+    <linearGradient id="bg" x1="4" y1="4" x2="96" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E2534"/>
+      <stop offset="100%" stop-color="#0E121B"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="50" y1="2" x2="50" y2="98" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#64748B" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#1E293B" stop-opacity="0.35"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50" cy="48" r="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="topFace" x1="24" y1="20" x2="76" y2="50" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A5DCFF"/>
+      <stop offset="100%" stop-color="#4B9BF6"/>
+    </linearGradient>
+    <linearGradient id="leftFace" x1="24" y1="35" x2="50" y2="80" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#2150C2"/>
+    </linearGradient>
+    <linearGradient id="rightFace" x1="50" y1="35" x2="76" y2="66" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2755C6"/>
+      <stop offset="100%" stop-color="#19388C"/>
+    </linearGradient>
+    <linearGradient id="subTop" x1="55" y1="57" x2="76" y2="69" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E0F2FE"/>
+      <stop offset="100%" stop-color="#7DD3FC"/>
+    </linearGradient>
+    <linearGradient id="subLeft" x1="55" y1="63" x2="65.5" y2="81" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#0284C7"/>
+    </linearGradient>
+    <linearGradient id="subRight" x1="65.5" y1="63" x2="76" y2="81" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+  </defs>
+  <!-- Full-bleed Windows tile -->
+  <rect x="2" y="2" width="96" height="96" rx="22" fill="url(#bg)"/>
+  <rect x="2" y="2" width="96" height="96" rx="22" fill="url(#glow)"/>
+  <rect x="2.8" y="2.8" width="94.4" height="94.4" rx="21.2" fill="none" stroke="url(#rim)" stroke-width="1.6"/>
+
+  <g transform="translate(50 50) scale(1.22) translate(-50 -50.6)">
+    <polygon points="50,20 76,35 50,50 24,35" fill="url(#topFace)"/>
+    <polygon points="24,35 50,50 50,80 24,65" fill="url(#leftFace)"/>
+    <polygon points="50,50 76,35 76,51 50,66" fill="url(#rightFace)"/>
+    <polyline points="24.5,35.3 50,50 75.5,35.3" fill="none" stroke="#E0F2FE" stroke-opacity="0.45" stroke-width="0.9" stroke-linejoin="round"/>
+    <path fill="#F0F9FF" fill-rule="evenodd" d="M29.72,44.30 L44.28,52.70 L44.28,63.50 L34.14,57.65 L34.14,65.45 L29.72,62.90 Z M34.14,51.05 L40.12,54.50 L40.12,57.20 L34.14,53.75 Z"/>
+    <polygon points="65.5,56.9 76,63 65.5,69.1 55,63" fill="url(#subTop)"/>
+    <polygon points="55,63 65.5,69.1 65.5,81.2 55,75.1" fill="url(#subLeft)"/>
+    <polygon points="65.5,69.1 76,63 76,75.1 65.5,81.2" fill="url(#subRight)"/>
+  </g>
+</svg>

@@ -342,7 +342,7 @@ mod tests {
     fn leaves_a_package_from_the_manifest_alone() {
         let dir = unity_project();
         let root = dir.path();
-        let spec = "https://github.com/nhnpro/openrider.git?path=/unity";
+        let spec = "https://github.com/nhnpro/prefabric.git?path=/unity";
         std::fs::write(root.join("Packages/manifest.json"), format!(r#"{{"dependencies":{{"{NAME}":"{spec}"}}}}"#))
             .unwrap();
         assert_eq!(installed(root), Some(Installed::Manifest(spec.into())));

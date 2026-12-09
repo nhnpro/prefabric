@@ -11,7 +11,7 @@ import { basename, useProject } from "@/platform/project";
 import { isUntitledUri, untitledTitle } from "@/platform/virtualDocs";
 import { useT } from "@/platform/i18n";
 import { ProgressBar } from "@/ui";
-import projectMark from "../../src-tauri/icons/source/openidea-mark.svg";
+import projectMark from "../../src-tauri/icons/source/prefabric-mark.svg";
 import { useDistractionFree } from "./distractionFree";
 import { EditorArea } from "./EditorArea";
 import { OverlayHost } from "./OverlayHost";

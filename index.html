@@ -10,14 +10,37 @@
   <body>
     <div id="root"></div>
     <div id="splash" class="splash" data-tauri-drag-region>
-      <svg class="splash-logo" viewBox="22 24 56 56" aria-hidden="true">
-        <rect x="22" y="26" width="56" height="52" rx="12" fill="#D9582C" />
-        <rect x="27" y="26" width="46" height="42" rx="9" fill="#1B1A1A" />
-        <circle cx="44" cy="47.4" r="4.1" fill="none" stroke="#EAE7E0" stroke-width="2.7" />
-        <rect x="54.3" y="42" width="2.8" height="10.5" fill="#EAE7E0" />
-        <rect x="51.2" y="42" width="5.9" height="2.5" fill="#EAE7E0" />
-        <rect x="51.2" y="50" width="9.4" height="2.5" fill="#EAE7E0" />
-        <circle cx="55.7" cy="38.4" r="1.8" fill="#EAE7E0" />
+      <svg class="splash-logo" viewBox="10 10 80 80" aria-hidden="true">
+        <defs>
+          <linearGradient id="sp-bg" x1="14" y1="10" x2="86" y2="90" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#1E2534" />
+            <stop offset="100%" stop-color="#0E121B" />
+          </linearGradient>
+          <linearGradient id="sp-top" x1="24" y1="20" x2="76" y2="50" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#A5DCFF" />
+            <stop offset="100%" stop-color="#4B9BF6" />
+          </linearGradient>
+          <linearGradient id="sp-left" x1="24" y1="35" x2="50" y2="80" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#3B82F6" />
+            <stop offset="100%" stop-color="#2150C2" />
+          </linearGradient>
+          <linearGradient id="sp-right" x1="50" y1="35" x2="76" y2="66" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#2755C6" />
+            <stop offset="100%" stop-color="#19388C" />
+          </linearGradient>
+        </defs>
+        <rect x="10" y="10" width="80" height="80" rx="18" fill="url(#sp-bg)" />
+        <polygon points="50,20 76,35 50,50 24,35" fill="url(#sp-top)" />
+        <polygon points="24,35 50,50 50,80 24,65" fill="url(#sp-left)" />
+        <polygon points="50,50 76,35 76,51 50,66" fill="url(#sp-right)" />
+        <path
+          fill="#F0F9FF"
+          fill-rule="evenodd"
+          d="M29.72,44.30 L44.28,52.70 L44.28,63.50 L34.14,57.65 L34.14,65.45 L29.72,62.90 Z M34.14,51.05 L40.12,54.50 L40.12,57.20 L34.14,53.75 Z"
+        />
+        <polygon points="65.5,56.9 76,63 65.5,69.1 55,63" fill="#BAE6FD" />
+        <polygon points="55,63 65.5,69.1 65.5,81.2 55,75.1" fill="#38BDF8" />
+        <polygon points="65.5,69.1 76,63 76,75.1 65.5,81.2" fill="#2563EB" />
       </svg>
       <div class="splash-wordmark">Prefabric</div>
       <div class="splash-bar" role="progressbar" aria-label="Loading"><i></i></div>
